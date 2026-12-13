@@ -97,7 +97,12 @@ export function createApp(customDb = null) {
   let isIngesting = false;
 
   app.use(express.json({ limit: '1mb' }));
-  app.use(express.static(PUBLIC_DIR));
+  app.use(express.static(PUBLIC_DIR, {
+    etag: true,
+    setHeaders: (res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+  }));
 
   // Health & status
   app.get('/api/health', (_req, res) => {
@@ -342,10 +347,15 @@ export function createApp(customDb = null) {
       let cleanBody = String(body || '').trim();
       let fetchedOutlet = '手動貼上來源';
 
-      // Fast cache check by URL when user only pasted a URL
+      // Normalize URL even if user pasted LINE/FB share text containing a URL
+      const extractedUrl = cleanUrl.match(/https?:\/\/[^\s"'<>]+/i)?.[0]
+        || (/^[a-z0-9.-]+\.[a-z]{2,}\/\S+/i.test(cleanUrl) ? `https://${cleanUrl}` : cleanUrl);
+      const normalizedUrl = extractedUrl.replace(/[.,;!?，。；！？）】」』]+$/, '');
+
+      // Fast cache check by URL whenever a URL is provided
       const llmStatus = getLlmStatus();
-      if (cleanUrl && !cleanTitle && !cleanBody) {
-        const urlCacheKey = 'url:' + crypto.createHash('sha256').update(`${llmStatus.provider}:${cleanUrl}`).digest('hex');
+      if (normalizedUrl) {
+        const urlCacheKey = 'url:' + crypto.createHash('sha256').update(`${llmStatus.provider}:${normalizedUrl}`).digest('hex');
         const cached = db.prepare('SELECT result_json FROM analyze_cache WHERE cache_key = ?').get(urlCacheKey);
         if (cached) {
           db.prepare('UPDATE analyze_cache SET hit_count = hit_count + 1, last_hit_at = ? WHERE cache_key = ?')
@@ -355,10 +365,10 @@ export function createApp(customDb = null) {
       }
 
       let fetchedAuthor = '';
-      if (cleanUrl && !cleanTitle) {
-        const meta = await fetchUrlMetadata(cleanUrl);
+      if (normalizedUrl) {
+        const meta = await fetchUrlMetadata(normalizedUrl);
         cleanTitle = meta.title || cleanTitle;
-        cleanBody = cleanBody || meta.summary;
+        cleanBody = meta.summary || cleanBody;
         fetchedOutlet = meta.outlet || fetchedOutlet;
         fetchedAuthor = meta.author || '';
       }
@@ -367,8 +377,8 @@ export function createApp(customDb = null) {
         return res.status(400).json({ error: '請提供新聞網址，或輸入新聞標題／內文' });
       }
 
-      const contentKeySource = cleanUrl
-        ? `${llmStatus.provider}:url:${cleanUrl}`
+      const contentKeySource = normalizedUrl
+        ? `${llmStatus.provider}:url:${normalizedUrl}`
         : `${llmStatus.provider}:txt:${cleanTitle}||${cleanBody.slice(0, 1500)}`;
       const cacheKey = crypto.createHash('sha256').update(contentKeySource).digest('hex');
 
@@ -382,7 +392,7 @@ export function createApp(customDb = null) {
       const baseline = analyzeArticle({
         title: cleanTitle || cleanBody.slice(0, 40),
         summary: cleanBody || cleanTitle,
-        url: cleanUrl,
+        url: normalizedUrl,
         author: fetchedAuthor,
         source: {
           id: 'manual',
@@ -430,8 +440,8 @@ export function createApp(customDb = null) {
       `).run(cacheKey, JSON.stringify(enhanced), enhanced.llmUsed ? 1 : 0, nowIso, nowIso);
 
       // Also store under URL key if URL was provided
-      if (cleanUrl) {
-        const urlCacheKey = 'url:' + crypto.createHash('sha256').update(`${llmStatus.provider}:${cleanUrl}`).digest('hex');
+      if (normalizedUrl) {
+        const urlCacheKey = 'url:' + crypto.createHash('sha256').update(`${llmStatus.provider}:${normalizedUrl}`).digest('hex');
         db.prepare(`
           INSERT INTO analyze_cache (cache_key, result_json, llm_used, hit_count, created_at, last_hit_at)
           VALUES (?, ?, ?, 1, ?, ?)

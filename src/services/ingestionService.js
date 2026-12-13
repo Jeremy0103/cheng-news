@@ -381,9 +381,14 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
 /**
  * 供「新聞卸妝室」輸入網址時自動擷取新聞標題、內文段落與記者（嚴格僅供即時分析使用，不對外公開全文轉載）
  */
-export async function fetchUrlMetadata(targetUrl) {
+export async function fetchUrlMetadata(rawInput) {
+  const str = String(rawInput || '').trim();
+  const extracted = str.match(/https?:\/\/[^\s"'<>]+/i)?.[0]
+    || (/^[a-z0-9.-]+\.[a-z]{2,}\/\S+/i.test(str) ? `https://${str}` : '');
+  const targetUrl = extracted.replace(/[.,;!?，。；！？）】」』]+$/, '');
+
   if (!/^https?:\/\//i.test(targetUrl)) {
-    throw new Error('請輸入有效的 http:// 或 https:// 新聞網址');
+    throw new Error('請貼上有效的新聞網址（例如 https://news.pts.org.tw/...）');
   }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 9000);
