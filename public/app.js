@@ -766,7 +766,14 @@ async function renderAnalyzerView() {
           </div>
 
           <div>
-            <div class="time-label" style="font-weight:600;margin-bottom:5px;">NHK 式平實標題還原（分類歸屬：${escapeHtml(r.category)}）：</div>
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;">
+              <span class="time-label" style="font-weight:600;">NHK 式平實標題還原（分類歸屬：${escapeHtml(r.category)}）：</span>
+              <span class="tag-row">
+                ${r.llmUsed ? '<span class="badge badge-primary">Gemini AI 進階改寫</span>' : '<span class="badge badge-neutral">本地語意引擎</span>'}
+                ${r.cacheHit ? '<span class="badge badge-success">快取命中（0 額度消耗）</span>' : ''}
+                ${r.quotaFallback ? '<span class="badge badge-warning">已觸發免費額度保護・自動降級</span>' : ''}
+              </span>
+            </div>
             <div class="serif" style="font-size:18px;font-weight:700;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:5px;">
               ${escapeHtml(r.calmTitle)}
             </div>

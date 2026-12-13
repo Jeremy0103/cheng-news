@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDb } from './db/database.js';
@@ -301,27 +302,85 @@ export function createApp(customDb = null) {
     res.json({ bookmarked: false, bookmarkedArticles: bookmarked });
   });
 
-  // Live De-Clickbait Analyzer (新聞卸妝室: accepts URL or title+body)
+  // Rate limiter state for public /api/analyze (per-IP 1-minute window)
+  const ipAnalyzeTimestamps = new Map();
+  const IP_LLM_MAX_PER_MIN = Number(process.env.IP_LLM_MAX_PER_MIN) || 5;
+  const DAILY_LLM_LIMIT = Number(process.env.DAILY_LLM_LIMIT) || 200;
+
+  function checkAndRecordIpQuota(ip) {
+    const nowMs = Date.now();
+    const recent = (ipAnalyzeTimestamps.get(ip) || []).filter(t => nowMs - t < 60_000);
+    if (recent.length >= IP_LLM_MAX_PER_MIN) {
+      ipAnalyzeTimestamps.set(ip, recent);
+      return false;
+    }
+    recent.push(nowMs);
+    ipAnalyzeTimestamps.set(ip, recent);
+    return true;
+  }
+
+  function checkDailyLlmQuota() {
+    const today = new Date().toISOString().slice(0, 10);
+    const row = db.prepare('SELECT call_count FROM llm_daily_usage WHERE day = ?').get(today);
+    return !row || row.call_count < DAILY_LLM_LIMIT;
+  }
+
+  function incrementDailyLlmQuota() {
+    const today = new Date().toISOString().slice(0, 10);
+    db.prepare(`
+      INSERT INTO llm_daily_usage (day, call_count) VALUES (?, 1)
+      ON CONFLICT(day) DO UPDATE SET call_count = call_count + 1
+    `).run(today);
+  }
+
+  // Live De-Clickbait Analyzer (新聞卸妝室: accepts URL or title+body, with SQLite cache & quota guard)
   app.post('/api/analyze', async (req, res) => {
     try {
       let { url = '', title = '', body = '' } = req.body || {};
+      const cleanUrl = String(url || '').trim();
+      let cleanTitle = String(title || '').trim();
+      let cleanBody = String(body || '').trim();
       let fetchedOutlet = '手動貼上來源';
 
-      if (url && url.trim() && (!title || !title.trim())) {
-        const meta = await fetchUrlMetadata(url.trim());
-        title = meta.title || title;
-        body = body || meta.summary;
+      // Fast cache check by URL when user only pasted a URL
+      const llmStatus = getLlmStatus();
+      if (cleanUrl && !cleanTitle && !cleanBody) {
+        const urlCacheKey = 'url:' + crypto.createHash('sha256').update(`${llmStatus.provider}:${cleanUrl}`).digest('hex');
+        const cached = db.prepare('SELECT result_json FROM analyze_cache WHERE cache_key = ?').get(urlCacheKey);
+        if (cached) {
+          db.prepare('UPDATE analyze_cache SET hit_count = hit_count + 1, last_hit_at = ? WHERE cache_key = ?')
+            .run(new Date().toISOString(), urlCacheKey);
+          return res.json({ result: { ...JSON.parse(cached.result_json), cacheHit: true } });
+        }
+      }
+
+      if (cleanUrl && !cleanTitle) {
+        const meta = await fetchUrlMetadata(cleanUrl);
+        cleanTitle = meta.title || cleanTitle;
+        cleanBody = cleanBody || meta.summary;
         fetchedOutlet = meta.outlet || fetchedOutlet;
       }
 
-      if (!title.trim() && !body.trim()) {
+      if (!cleanTitle && !cleanBody) {
         return res.status(400).json({ error: '請提供新聞網址，或輸入新聞標題／內文' });
       }
 
+      const contentKeySource = cleanUrl
+        ? `${llmStatus.provider}:url:${cleanUrl}`
+        : `${llmStatus.provider}:txt:${cleanTitle}||${cleanBody.slice(0, 1500)}`;
+      const cacheKey = crypto.createHash('sha256').update(contentKeySource).digest('hex');
+
+      const cached = db.prepare('SELECT result_json FROM analyze_cache WHERE cache_key = ?').get(cacheKey);
+      if (cached) {
+        db.prepare('UPDATE analyze_cache SET hit_count = hit_count + 1, last_hit_at = ? WHERE cache_key = ?')
+          .run(new Date().toISOString(), cacheKey);
+        return res.json({ result: { ...JSON.parse(cached.result_json), cacheHit: true } });
+      }
+
       const baseline = analyzeArticle({
-        title: title.trim() || body.trim().slice(0, 40),
-        summary: body.trim() || title.trim(),
-        url: url.trim(),
+        title: cleanTitle || cleanBody.slice(0, 40),
+        summary: cleanBody || cleanTitle,
+        url: cleanUrl,
         source: {
           id: 'manual',
           outlet: fetchedOutlet,
@@ -333,7 +392,50 @@ export function createApp(customDb = null) {
         }
       });
 
-      const enhanced = await enhanceAnalysisWithLlm(baseline.originalTitle, baseline.summary, baseline);
+      let enhanced = { ...baseline, llmUsed: false, llmProvider: llmStatus.provider, cacheHit: false };
+
+      if (llmStatus.enabled) {
+        const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || 'unknown';
+        const ipAllowed = checkAndRecordIpQuota(clientIp);
+        const dailyAllowed = checkDailyLlmQuota();
+
+        if (ipAllowed && dailyAllowed) {
+          enhanced = await enhanceAnalysisWithLlm(baseline.originalTitle, baseline.summary, baseline);
+          enhanced.cacheHit = false;
+          if (enhanced.llmUsed) {
+            incrementDailyLlmQuota();
+          }
+        } else {
+          enhanced = {
+            ...baseline,
+            llmUsed: false,
+            llmProvider: !dailyAllowed ? 'local-nlp-daily-cap' : 'local-nlp-rate-limit',
+            quotaFallback: true,
+            cacheHit: false
+          };
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO analyze_cache (cache_key, result_json, llm_used, hit_count, created_at, last_hit_at)
+        VALUES (?, ?, ?, 1, ?, ?)
+        ON CONFLICT(cache_key) DO UPDATE SET
+          result_json = excluded.result_json,
+          llm_used = excluded.llm_used,
+          last_hit_at = excluded.last_hit_at
+      `).run(cacheKey, JSON.stringify(enhanced), enhanced.llmUsed ? 1 : 0, nowIso, nowIso);
+
+      // Also store under URL key if URL was provided
+      if (cleanUrl) {
+        const urlCacheKey = 'url:' + crypto.createHash('sha256').update(`${llmStatus.provider}:${cleanUrl}`).digest('hex');
+        db.prepare(`
+          INSERT INTO analyze_cache (cache_key, result_json, llm_used, hit_count, created_at, last_hit_at)
+          VALUES (?, ?, ?, 1, ?, ?)
+          ON CONFLICT(cache_key) DO NOTHING
+        `).run(urlCacheKey, JSON.stringify(enhanced), enhanced.llmUsed ? 1 : 0, nowIso, nowIso);
+      }
+
       res.json({ result: enhanced });
     } catch (err) {
       res.status(400).json({ error: err.message || '分析過程發生錯誤' });

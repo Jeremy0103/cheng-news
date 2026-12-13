@@ -142,6 +142,20 @@ export function initSchema(db) {
       clusters_count INTEGER NOT NULL DEFAULT 0,
       journalists_count INTEGER NOT NULL DEFAULT 0
     );
+
+    CREATE TABLE IF NOT EXISTS analyze_cache (
+      cache_key TEXT PRIMARY KEY,
+      result_json TEXT NOT NULL,
+      llm_used INTEGER NOT NULL DEFAULT 0,
+      hit_count INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      last_hit_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS llm_daily_usage (
+      day TEXT PRIMARY KEY,
+      call_count INTEGER NOT NULL DEFAULT 0
+    );
   `);
 
   // Seed initial public editorial transparency logs if empty

@@ -5,7 +5,7 @@
 
 export function getLlmStatus() {
   if (process.env.GEMINI_API_KEY) {
-    return { enabled: true, provider: 'gemini', model: process.env.LLM_MODEL || 'gemini-2.0-flash' };
+    return { enabled: true, provider: 'gemini', model: process.env.LLM_MODEL || 'gemini-3.1-flash-lite' };
   }
   if (process.env.OPENAI_API_KEY) {
     return { enabled: true, provider: 'openai', model: process.env.LLM_MODEL || 'gpt-4o-mini' };

@@ -167,13 +167,22 @@ test('End-to-end Express REST API works with SQLite persistence, clustering, fol
     const bmRes = await (await fetch(`${base}/api/bookmarks/${a1.id}`, { method: 'POST' })).json();
     assert.equal(bmRes.bookmarked, true);
 
-    // Live analyzer endpoint
-    const analyzeRes = await (await fetch(`${base}/api/analyze`, {
+    // Live analyzer endpoint (first call caches, second call hits SQLite cache)
+    const analyzePayload = { title: '全網氣炸！Threads熱議烤魷魚太貴', body: '網友在爆料公社痛批盤子' };
+    const analyzeRes1 = await (await fetch(`${base}/api/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: '全網氣炸！Threads熱議烤魷魚太貴', body: '網友在爆料公社痛批盤子' })
+      body: JSON.stringify(analyzePayload)
     })).json();
-    assert.equal(analyzeRes.result.noise.isNoise, true);
+    assert.equal(analyzeRes1.result.noise.isNoise, true);
+    assert.equal(analyzeRes1.result.cacheHit, false);
+
+    const analyzeRes2 = await (await fetch(`${base}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(analyzePayload)
+    })).json();
+    assert.equal(analyzeRes2.result.cacheHit, true);
 
     // Public correction log submission
     const corrRes = await (await fetch(`${base}/api/corrections`, {
