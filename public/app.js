@@ -44,6 +44,7 @@ const state = {
   metaStats: { articlesCount: 0, noiseCount: 0, journalistsCount: 0, clustersCount: 0 },
   lastRun: null,
   llm: null,
+  analyzerMode: 'url',
   analyzerPresetUrl: '',
   analyzerTitle: ANALYZER_PRESETS[0].title,
   analyzerBody: ANALYZER_PRESETS[0].body,
@@ -716,40 +717,69 @@ async function renderAnalyzerView() {
   const r = state.analyzerResult;
   const sb = r ? r.sourceBreakdown : { primary: 0, official: 0, expert: 0, social: 0 };
   const pass = r && !r.noise.isNoise && r.scores.overall >= 72;
+  const isUrlMode = state.analyzerMode === 'url';
 
   main.innerHTML = `
     <section class="card" style="padding:22px;margin-bottom:20px;">
-      <h1 class="serif" style="margin:0 0 6px;font-size:22px;">新聞卸妝室（即時網址／內文拆解工具）</h1>
+      <h1 class="serif" style="margin:0 0 6px;font-size:22px;">新聞卸妝室（貼上網址即自動抓取拆解）</h1>
       <p style="margin:0;font-size:13px;color:var(--muted);">
-        貼上親友在 LINE、FB 或 Threads 轉傳的新聞網址，或直接貼上標題與內文，系統立即進行平實標題還原、操弄手法檢測、來源含金量透視與 X 光標註。
+        直接貼上親友在 LINE、FB 或 Threads 轉傳的新聞網址，系統會自動抓取原標題與內文段落，立即還原平實標題、偵測操弄手法並進行 X 光標註。
       </p>
     </section>
 
     <div class="two-col-layout">
       <div class="card" style="padding:20px;display:flex;flex-direction:column;gap:14px;">
-        <div>
-          <div style="font-size:12px;font-weight:700;margin-bottom:7px;">一鍵套用台灣常見案例測試：</div>
-          <div class="tag-row">
-            ${ANALYZER_PRESETS.map(p => `<button class="btn btn-sm" data-preset="${p.id}">${escapeHtml(p.label)}</button>`).join('')}
+        <!-- Mode Switcher -->
+        <div style="display:flex;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--border);">
+          <button id="btnModeUrl" class="btn ${isUrlMode ? 'btn-primary' : ''}" style="flex:1;">貼上新聞網址（自動抓取）</button>
+          <button id="btnModeText" class="btn ${!isUrlMode ? 'btn-primary' : ''}" style="flex:1;">手動貼文字／範例測試</button>
+        </div>
+
+        ${isUrlMode ? `
+          <div class="field-group">
+            <label for="anUrl">新聞網址（貼上即可，不需手動填標題或內文）</label>
+            <input id="anUrl" type="url" placeholder="https://news.pts.org.tw/article/... 或任意新聞連結" value="${escapeHtml(state.analyzerPresetUrl)}" />
           </div>
-        </div>
 
-        <div class="field-group">
-          <label for="anUrl">新聞網址（選填，留空則直接分析下方標題與內文）</label>
-          <input id="anUrl" type="url" placeholder="https://..." value="${escapeHtml(state.analyzerPresetUrl)}" />
-        </div>
+          <button id="btnDoAnalyze" class="btn btn-primary" style="padding:11px;font-size:14px;">自動抓取並卸妝分析</button>
 
-        <div class="field-group">
-          <label for="anTitle">新聞原標題</label>
-          <input id="anTitle" type="text" value="${escapeHtml(state.analyzerTitle)}" />
-        </div>
+          ${r && r.url ? `
+            <div style="padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:4px;font-size:12px;display:flex;flex-direction:column;gap:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <strong style="color:var(--primary);">已自動擷取來源：${escapeHtml(r.outlet)}</strong>
+                ${!r.isAnonymous && r.journalistName ? `<span class="badge badge-success">記者：${escapeHtml(r.journalistName)}</span>` : ''}
+              </div>
+              <div><strong>原標題：</strong><span class="time-label">${escapeHtml(r.originalTitle)}</span></div>
+              <details>
+                <summary style="cursor:pointer;color:var(--primary);font-weight:600;">展開檢視抓取到的內文摘要</summary>
+                <p style="margin:6px 0 0;color:var(--muted);line-height:1.6;">${escapeHtml(r.summary)}</p>
+              </details>
+            </div>
+          ` : `
+            <div style="padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:4px;font-size:12px;color:var(--muted);line-height:1.6;">
+              提示：支援中央社、公視、報導者、自由時報、聯合報、關鍵評論網、科技新報等大多數台灣新聞網站；若遇到極少數擋爬蟲的網站，可隨時切換上方「手動貼文字」分頁。
+            </div>
+          `}
+        ` : `
+          <div>
+            <div style="font-size:12px;font-weight:700;margin-bottom:7px;">一鍵套用台灣常見案例測試：</div>
+            <div class="tag-row">
+              ${ANALYZER_PRESETS.map(p => `<button class="btn btn-sm" data-preset="${p.id}">${escapeHtml(p.label)}</button>`).join('')}
+            </div>
+          </div>
 
-        <div class="field-group">
-          <label for="anBody">新聞內文／摘要</label>
-          <textarea id="anBody" rows="7">${escapeHtml(state.analyzerBody)}</textarea>
-        </div>
+          <div class="field-group">
+            <label for="anTitle">新聞原標題</label>
+            <input id="anTitle" type="text" value="${escapeHtml(state.analyzerTitle)}" />
+          </div>
 
-        <button id="btnDoAnalyze" class="btn btn-primary" style="padding:10px;">立即卸妝拆解</button>
+          <div class="field-group">
+            <label for="anBody">新聞內文／摘要</label>
+            <textarea id="anBody" rows="7">${escapeHtml(state.analyzerBody)}</textarea>
+          </div>
+
+          <button id="btnDoAnalyze" class="btn btn-primary" style="padding:10px;">立即卸妝拆解</button>
+        `}
       </div>
 
       <div class="card" style="padding:22px;display:flex;flex-direction:column;gap:16px;">
@@ -817,15 +847,25 @@ async function renderAnalyzerView() {
               }).join('')}
             </div>
           </div>
-        ` : '<div class="loading-box">請點選左側案例或貼上新聞內容開始分析。</div>'}
+        ` : '<div class="loading-box">請在左側貼上新聞網址或切換分頁測試案例。</div>'}
       </div>
     </div>
   `;
+
+  document.getElementById('btnModeUrl')?.addEventListener('click', () => {
+    state.analyzerMode = 'url';
+    renderAnalyzerView();
+  });
+  document.getElementById('btnModeText')?.addEventListener('click', () => {
+    state.analyzerMode = 'text';
+    renderAnalyzerView();
+  });
 
   main.querySelectorAll('[data-preset]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const p = ANALYZER_PRESETS.find(x => x.id === btn.dataset.preset);
       if (!p) return;
+      state.analyzerMode = 'text';
       state.analyzerPresetUrl = '';
       state.analyzerTitle = p.title;
       state.analyzerBody = p.body;
@@ -840,30 +880,42 @@ async function renderAnalyzerView() {
   });
 
   document.getElementById('btnDoAnalyze')?.addEventListener('click', async () => {
-    const url = document.getElementById('anUrl').value.trim();
-    const title = document.getElementById('anTitle').value.trim();
-    const body = document.getElementById('anBody').value.trim();
-    state.analyzerPresetUrl = url;
-    state.analyzerTitle = title;
-    state.analyzerBody = body;
     const btn = document.getElementById('btnDoAnalyze');
-    btn.textContent = '分析中...';
+    const origText = btn.textContent;
+    btn.textContent = isUrlMode ? '正在抓取新聞網址並分析...' : '分析中...';
     btn.disabled = true;
+
     try {
+      let payload;
+      if (isUrlMode) {
+        const url = document.getElementById('anUrl').value.trim();
+        if (!url) {
+          throw new Error('請先貼上新聞網址');
+        }
+        state.analyzerPresetUrl = url;
+        payload = { url };
+      } else {
+        const title = document.getElementById('anTitle').value.trim();
+        const body = document.getElementById('anBody').value.trim();
+        state.analyzerTitle = title;
+        state.analyzerBody = body;
+        payload = { title, body };
+      }
+
       const resp = await api('/api/analyze', {
         method: 'POST',
-        body: JSON.stringify({ url, title, body })
+        body: JSON.stringify(payload)
       });
       state.analyzerResult = resp.result;
-      if (url && !title) {
+      if (isUrlMode) {
         state.analyzerTitle = resp.result.originalTitle;
         state.analyzerBody = resp.result.summary;
       }
       renderAnalyzerView();
-      showToast('新聞卸妝分析完成');
+      showToast(isUrlMode ? '已自動抓取新聞並完成卸妝分析' : '新聞卸妝分析完成');
     } catch (err) {
       showToast(err.message);
-      btn.textContent = '立即卸妝拆解';
+      btn.textContent = origText;
       btn.disabled = false;
     }
   });

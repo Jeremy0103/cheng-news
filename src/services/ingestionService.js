@@ -379,35 +379,108 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
 }
 
 /**
- * 供「新聞卸妝室」輸入網址時自動擷取網頁標題與摘要（嚴格僅讀取公開 meta 標籤，不全文轉載）
+ * 供「新聞卸妝室」輸入網址時自動擷取新聞標題、內文段落與記者（嚴格僅供即時分析使用，不對外公開全文轉載）
  */
 export async function fetchUrlMetadata(targetUrl) {
   if (!/^https?:\/\//i.test(targetUrl)) {
     throw new Error('請輸入有效的 http:// 或 https:// 新聞網址');
   }
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 7000);
+  const timer = setTimeout(() => ctrl.abort(), 9000);
   try {
     const res = await fetch(targetUrl, {
       signal: ctrl.signal,
+      redirect: 'follow',
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; ChengNewsAnalyzer/1.0)',
-        'Accept': 'text/html,application/xhtml+xml'
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8'
       }
     });
-    if (!res.ok) throw new Error(`無法讀取該網址（HTTP ${res.status}）`);
-    const html = (await res.text()).slice(0, 60000);
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        throw new Error(`該媒體網站暫時阻擋自動讀取（HTTP ${res.status}），請切換至「手動貼文字」分頁貼上內容即可分析`);
+      }
+      throw new Error(`無法讀取該網址（HTTP ${res.status}）`);
+    }
 
-    const ogTitle = html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/i)?.[1]
+    const html = (await res.text()).slice(0, 350000);
+
+    const metaVal = (attr, name) => {
+      const r1 = new RegExp(`<meta[^>]*${attr}=["']${name}["'][^>]*content=["']([^"']+)["']`, 'i');
+      const r2 = new RegExp(`<meta[^>]*content=["']([^"']+)["'][^>]*${attr}=["']${name}["']`, 'i');
+      return html.match(r1)?.[1] || html.match(r2)?.[1] || '';
+    };
+
+    const rawTitle = metaVal('property', 'og:title')
+      || metaVal('name', 'twitter:title')
       || html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '';
-    const ogDesc = html.match(/<meta[^>]*property=["']og:description["'][^>]*content=["']([^"']+)["']/i)?.[1]
-      || html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i)?.[1] || '';
-    const ogSite = html.match(/<meta[^>]*property=["']og:site_name["'][^>]*content=["']([^"']+)["']/i)?.[1] || '';
+    const ogDesc = metaVal('property', 'og:description') || metaVal('name', 'description') || '';
+    const ogSite = metaVal('property', 'og:site_name') || '';
+    let author = stripHtml(metaVal('name', 'author') || metaVal('property', 'article:author') || '');
+
+    // Clean trailing site name from title (e.g. "標題 | 聯合新聞網" -> "標題")
+    let cleanTitle = stripHtml(rawTitle)
+      .replace(/\s*[|｜\-–—]\s*(聯合新聞網|自由時報電子報|自由時報|中央社|公視新聞網|ETtoday新聞雲|關鍵評論網|報導者|科技新報|Yahoo奇摩新聞|LINE TODAY).*$/i, '')
+      .trim();
+
+    // 1. Try JSON-LD NewsArticle / Article for clean articleBody & headline
+    let bodyText = '';
+    const ldBlocks = html.match(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi) || [];
+    for (const blk of ldBlocks) {
+      const jsonStr = blk.replace(/^<script[^>]*>|<\/script>$/gi, '').trim();
+      try {
+        const parsed = JSON.parse(jsonStr);
+        const candidates = Array.isArray(parsed) ? parsed : (parsed['@graph'] || [parsed]);
+        for (const node of candidates) {
+          if (!node || typeof node !== 'object') continue;
+          if (!cleanTitle && node.headline) cleanTitle = stripHtml(node.headline);
+          if (node.articleBody && typeof node.articleBody === 'string' && node.articleBody.length > bodyText.length) {
+            bodyText = stripHtml(node.articleBody);
+          }
+          if (!author && node.author) {
+            const aNode = Array.isArray(node.author) ? node.author[0] : node.author;
+            if (typeof aNode === 'string') author = stripHtml(aNode);
+            else if (aNode?.name) author = stripHtml(aNode.name);
+          }
+        }
+      } catch {
+        // Ignore malformed JSON-LD blocks
+      }
+    }
+
+    // 2. Fallback / supplement via <article> or main <p> paragraphs
+    if (bodyText.length < 160) {
+      const articleRegion = html.match(/<article[\s\S]*?<\/article>/i)?.[0]
+        || html
+          .replace(/<header[\s\S]*?<\/header>/gi, ' ')
+          .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+          .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+          .replace(/<aside[\s\S]*?<\/aside>/gi, ' ');
+
+      const pMatches = articleRegion.match(/<p(?:\s[^>]*)?>([\s\S]*?)<\/p>/gi) || [];
+      const paragraphs = [];
+      for (const p of pMatches) {
+        const txt = stripHtml(p);
+        if (txt.length < 18) continue;
+        if (/Copyright|版權所有|訂閱|延伸閱讀|相關新聞|Cookies|隱私權|廣告|點我看更多|免費加入/i.test(txt)) continue;
+        paragraphs.push(txt);
+        if (paragraphs.join('\n').length >= 1800) break;
+      }
+      const joined = paragraphs.join('\n');
+      if (joined.length > bodyText.length) bodyText = joined;
+    }
+
+    const finalBody = (bodyText || stripHtml(ogDesc)).slice(0, 2200).trim();
+    if (!cleanTitle && !finalBody) {
+      throw new Error('無法從此網址解析出新聞標題或內文，請改用「手動貼文字」分頁貼上內容');
+    }
 
     return {
-      title: stripHtml(ogTitle),
-      summary: stripHtml(ogDesc),
-      outlet: stripHtml(ogSite) || new URL(targetUrl).hostname
+      title: cleanTitle || finalBody.slice(0, 48),
+      summary: finalBody || cleanTitle,
+      outlet: stripHtml(ogSite) || new URL(targetUrl).hostname.replace(/^www\./, ''),
+      author
     };
   } finally {
     clearTimeout(timer);

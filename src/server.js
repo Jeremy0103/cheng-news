@@ -354,11 +354,13 @@ export function createApp(customDb = null) {
         }
       }
 
+      let fetchedAuthor = '';
       if (cleanUrl && !cleanTitle) {
         const meta = await fetchUrlMetadata(cleanUrl);
         cleanTitle = meta.title || cleanTitle;
         cleanBody = cleanBody || meta.summary;
         fetchedOutlet = meta.outlet || fetchedOutlet;
+        fetchedAuthor = meta.author || '';
       }
 
       if (!cleanTitle && !cleanBody) {
@@ -381,6 +383,7 @@ export function createApp(customDb = null) {
         title: cleanTitle || cleanBody.slice(0, 40),
         summary: cleanBody || cleanTitle,
         url: cleanUrl,
+        author: fetchedAuthor,
         source: {
           id: 'manual',
           outlet: fetchedOutlet,
