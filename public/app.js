@@ -1,0 +1,1466 @@
+/**
+ * 澄訊 CHENG NEWS — 前端應用主邏輯（串接真實後端 SQLite & 台灣多光譜 RSS API）
+ */
+
+const SPECIAL_TABS = [
+  { id: 'weekly', label: '每週專題', group: 'special' },
+  { id: 'journalists', label: '優質記者', group: 'special' },
+  { id: 'analyzer', label: '新聞卸妝室', group: 'special' },
+  { id: 'charter', label: '編輯憲章', group: 'special' }
+];
+
+const ANALYZER_PRESETS = [
+  {
+    id: 'p1',
+    label: '案例 1：抄社群充民意農場文',
+    title: '全網氣炸！他去夜市買這東西結帳驚呆　網怒喊：國旅真的沒救了',
+    body: '近日有網友在 Threads 發文抱怨，週末到南部某觀光夜市買了一份烤魷魚，結帳時竟然要價 200 元，讓他當場嚇傻直呼太扯。貼文曝光後瞬間引發全網暴動，不少網友紛紛留言痛批「難怪大家都出國」、「國旅真的沒救了」、「根本把台灣人當盤子」。不過也有知情人士透露，近期原物料確實漲價。'
+  },
+  {
+    id: 'p2',
+    label: '案例 2：政治口水衝突標題',
+    title: '快訊／在野黨再度大暴走！綠委痛批掏空台灣　藍委反嗆執政無能現場戰翻',
+    body: '立法院今日審查年度預算案，朝野再度爆發激烈口角衝突。某陣營立委痛批對手提案根本是惡意杯葛、掏空國家未來，現場氣氛火爆。據了解，雙方協商破局，不少網友看直播後怒轟浪費納稅人的錢。'
+  },
+  {
+    id: 'p3',
+    label: '案例 3：高查證品質報導（對照組）',
+    title: '彰化縣推動跨校共聘師資試辦滿一年：6 所偏鄉高中多元選修開課數增加 35%',
+    body: '根據彰化縣教育處公布的年度評估報告，針對 6 所非都會區高中試辦的「跨校巡迴共聘」制度，已讓程式設計、第二外語等選修課開課數成長 35%。記者實地訪談 3 所學校校長與 8 名修課學生，學生表示課程選擇變多，然而跨校教師也指出巡迴交通時間壓縮備課彈性，建議下學年增設線上混成輔助時數。'
+  }
+];
+
+const state = {
+  activeTab: 'home',
+  categories: [],
+  followedJournalists: new Set(),
+  bookmarkedArticles: new Set(),
+  showClickbait: false,
+  onlyTopJournalists: false,
+  onlyFollowed: false,
+  searchQuery: '',
+  journalistBeat: 'all',
+  weeklyOnlySaved: false,
+  metaStats: { articlesCount: 0, noiseCount: 0, journalistsCount: 0, clustersCount: 0 },
+  lastRun: null,
+  llm: null,
+  analyzerPresetUrl: '',
+  analyzerTitle: ANALYZER_PRESETS[0].title,
+  analyzerBody: ANALYZER_PRESETS[0].body,
+  analyzerResult: null,
+  theme: localStorage.getItem('cheng_theme') || 'light'
+};
+
+// =========================================================================
+// UTILITIES
+// =========================================================================
+function escapeHtml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatRelativeTime(iso) {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const diffMin = Math.floor((Date.now() - ts) / 60000);
+  if (diffMin < 1) return '剛剛';
+  if (diffMin < 60) return `${diffMin} 分鐘前`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} 小時前`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay <= 7) return `${diffDay} 天前`;
+  return new Date(ts).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' });
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function applyTheme() {
+  document.documentElement.setAttribute('data-theme', state.theme);
+  const btn = document.getElementById('btnThemeToggle');
+  if (btn) btn.textContent = state.theme === 'dark' ? '日間模式' : '夜間模式';
+}
+
+function buildRadarSVG(metrics) {
+  const labels = [
+    { text: '一手查證', val: metrics.verify },
+    { text: '標題誠實', val: metrics.title },
+    { text: '平衡脈絡', val: metrics.balance },
+    { text: '公共文化', val: metrics.publicVal },
+    { text: '路線深耕', val: metrics.depth }
+  ];
+  const cx = 148, cy = 128, r = 74;
+  const step = (Math.PI * 2) / 5;
+  const start = -Math.PI / 2;
+  const pt = (i, ratio) => {
+    const a = start + i * step;
+    return [cx + Math.cos(a) * r * ratio, cy + Math.sin(a) * r * ratio];
+  };
+
+  const grids = [0.25, 0.5, 0.75, 1].map(lv => {
+    const pts = labels.map((_, i) => pt(i, lv).map(n => n.toFixed(1)).join(',')).join(' ');
+    return `<polygon points="${pts}" fill="none" stroke="var(--border-strong)" stroke-width="1" />`;
+  }).join('');
+
+  const axes = labels.map((_, i) => {
+    const [x, y] = pt(i, 1);
+    return `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--border-strong)" stroke-width="1" />`;
+  }).join('');
+
+  const poly = labels.map((l, i) => pt(i, l.val / 100).map(n => n.toFixed(1)).join(',')).join(' ');
+  const dots = labels.map((l, i) => {
+    const [x, y] = pt(i, l.val / 100);
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="var(--primary)" />`;
+  }).join('');
+
+  const texts = labels.map((l, i) => {
+    const [x, y] = pt(i, 1.3);
+    const anchor = Math.abs(x - cx) < 12 ? 'middle' : (x > cx ? 'start' : 'end');
+    const dy = y < cy - 50 ? -2 : (y > cy + 50 ? 10 : 4);
+    return `<text x="${x.toFixed(1)}" y="${(y + dy).toFixed(1)}" text-anchor="${anchor}" fill="var(--fg)" font-size="12" font-weight="600">${l.text} ${l.val}</text>`;
+  }).join('');
+
+  return `
+    <svg viewBox="0 0 296 256" style="width:100%;max-width:296px;display:block;margin:0 auto;" role="img" aria-label="記者五維度專業工法雷達圖">
+      ${grids}${axes}
+      <polygon points="${poly}" fill="color-mix(in srgb, var(--primary) 22%, transparent)" stroke="var(--primary)" stroke-width="2" />
+      ${dots}${texts}
+    </svg>
+  `;
+}
+
+// =========================================================================
+// BOOTSTRAP & META
+// =========================================================================
+async function loadMeta() {
+  const data = await api('/api/meta');
+  state.categories = data.categories;
+  state.followedJournalists = new Set(data.followedJournalists || []);
+  state.bookmarkedArticles = new Set(data.bookmarkedArticles || []);
+  state.metaStats = data.stats;
+  state.lastRun = data.lastRun;
+  state.llm = data.llm;
+
+  document.getElementById('headerNoiseCount').textContent = state.metaStats.noiseCount;
+  document.getElementById('followedCountBadge').textContent = state.followedJournalists.size;
+  document.getElementById('savedCountBadge').textContent = state.bookmarkedArticles.size;
+
+  const btnFollow = document.getElementById('btnFollowedFeed');
+  btnFollow.classList.toggle('active', state.onlyFollowed);
+
+  const lastSyncStr = state.lastRun ? formatRelativeTime(state.lastRun.finished_at) : '尚未同步';
+  document.getElementById('footerStatusText').textContent =
+    `已串接 ${data.sourcesCount} 個台灣公開新聞源｜現存 ${state.metaStats.articlesCount} 篇入選報導、${state.metaStats.journalistsCount} 位具名記者、${state.metaStats.clustersCount} 組跨媒體對照事件｜最近同步：${lastSyncStr}｜語意引擎：${state.llm.provider}`;
+}
+
+function renderNav() {
+  const nav = document.getElementById('mainNav');
+  const allTabs = [...state.categories, ...SPECIAL_TABS];
+  let html = '';
+  allTabs.forEach((tab, idx) => {
+    const prev = allTabs[idx - 1];
+    if (prev && prev.group !== tab.group && (tab.group === 'soft' || tab.group === 'special')) {
+      html += `<span class="nav-divider"></span>`;
+    }
+    html += `<button class="nav-tab ${state.activeTab === tab.id ? 'active' : ''}" data-tab="${tab.id}">${escapeHtml(tab.label)}</button>`;
+  });
+  nav.innerHTML = html;
+  nav.querySelectorAll('.nav-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.activeTab = btn.dataset.tab;
+      state.onlyFollowed = false;
+      state.weeklyOnlySaved = false;
+      document.getElementById('btnFollowedFeed').classList.remove('active');
+      renderNav();
+      renderCurrentView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+}
+
+// =========================================================================
+// ARTICLE CARD COMPONENT
+// =========================================================================
+function renderArticleCard(a) {
+  const hasClickbait = a.clickbaitTags && a.clickbaitTags.length > 0;
+  const isFollowed = a.journalistId && state.followedJournalists.has(a.journalistId);
+  const verifyPct = (a.sourceBreakdown.primary || 0) + (a.sourceBreakdown.official || 0);
+
+  return `
+    <article class="card article-card" data-article-id="${a.id}">
+      <div style="display:flex;flex-direction:column;gap:9px;">
+        <div class="card-meta">
+          <div class="card-meta-left">
+            <span class="cat-label">${escapeHtml(a.categoryLabel)}</span>
+            <span class="time-label">${formatRelativeTime(a.publishedAt)}</span>
+            ${a.clusterOutletCount >= 2
+              ? `<span class="badge badge-primary">跨媒體對照 ${a.clusterOutletCount} 家</span>`
+              : `<span class="badge badge-success">查證 ${verifyPct}%</span>`}
+          </div>
+          <span class="time-label tabular">${a.readMinutes} 分</span>
+        </div>
+
+        <h3 class="article-title">${escapeHtml(a.calmTitle)}</h3>
+
+        ${state.showClickbait ? `
+          <div class="clickbait-box">
+            <div class="clickbait-label">${hasClickbait ? '偵測到聳動／釣魚原標題：' : '原媒體標題（已屬平實）：'}</div>
+            <p class="${hasClickbait ? 'clickbait-orig' : 'time-label'}" style="margin:0;font-size:12px;">${escapeHtml(a.originalTitle)}</p>
+            ${hasClickbait ? `<div class="tag-row">${a.clickbaitTags.map(t => `<span class="badge badge-error">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+          </div>
+        ` : ''}
+
+        <p class="article-summary">${escapeHtml(a.summary)}</p>
+      </div>
+
+      <div class="card-footer">
+        ${!a.isAnonymous && a.journalistId ? `
+          <button class="journalist-chip" data-journalist-id="${a.journalistId}">
+            <span class="avatar">${escapeHtml(a.journalistName.slice(0, 1))}</span>
+            <span>
+              <strong>${escapeHtml(a.journalistName)}</strong>
+              <span class="time-label">・${escapeHtml(a.outlet)}</span>
+            </span>
+            ${a.journalistScore ? `<span class="badge badge-success tabular">專業 ${a.journalistScore}</span>` : ''}
+          </button>
+          <button class="btn btn-sm ${isFollowed ? 'btn-primary' : ''}" data-follow-id="${a.journalistId}">
+            ${isFollowed ? '已追蹤' : '＋追蹤'}
+          </button>
+        ` : `
+          <span class="time-label">${escapeHtml(a.outlet)}・<span class="badge badge-neutral">未具名單位</span></span>
+          <span class="time-label tabular">品質 ${a.scores.overall}</span>
+        `}
+      </div>
+    </article>
+  `;
+}
+
+function renderControlBar() {
+  return `
+    <div class="control-bar">
+      <div class="control-group">
+        <label class="toggle-chip">
+          <input id="toggleClickbait" type="checkbox" ${state.showClickbait ? 'checked' : ''} />
+          <span>對照原媒體標題與釣魚手法</span>
+        </label>
+        <label class="toggle-chip">
+          <input id="toggleTopJ" type="checkbox" ${state.onlyTopJournalists ? 'checked' : ''} />
+          <span>僅顯示優質具名記者（85分+）</span>
+        </label>
+        ${state.onlyFollowed ? `
+          <button id="btnClearFollowed" class="btn btn-primary btn-sm">目前瀏覽：已追蹤記者流 ✕</button>
+        ` : ''}
+      </div>
+      <div class="rank-hint">排序權重：<strong>公共價值 × 報導查證 × 優質記者加權</strong>（非演算法點擊率）</div>
+    </div>
+  `;
+}
+
+// =========================================================================
+// VIEWS
+// =========================================================================
+async function renderHomeOrCategory(catId) {
+  const main = document.getElementById('appMain');
+  main.innerHTML = '<div class="loading-box">正在載入最新新聞流...</div>';
+
+  const params = new URLSearchParams({
+    category: catId,
+    onlyTopJournalists: state.onlyTopJournalists ? '1' : '0',
+    onlyFollowed: state.onlyFollowed ? '1' : '0',
+    q: state.searchQuery,
+    limit: catId === 'home' ? '42' : '36'
+  });
+
+  const [feedData, weeklyData, journalistsData] = await Promise.all([
+    api(`/api/feed?${params.toString()}`),
+    catId === 'home' ? api('/api/weekly') : Promise.resolve({ items: [] }),
+    catId === 'home' ? api('/api/journalists?limit=4') : Promise.resolve({ items: [] })
+  ]);
+
+  const items = feedData.items || [];
+  let html = '';
+
+  // Category Red-Line Transparency Banner
+  if (catId !== 'home') {
+    const meta = state.categories.find(c => c.id === catId);
+    if (meta) {
+      html += `
+        <section class="card redline-banner">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;">
+            <h1>${escapeHtml(meta.label)}</h1>
+            <span class="time-label">目前共 ${items.length} 則符合公共品質標準報導</span>
+          </div>
+          <div class="redline-cols">
+            <div class="redline-box"><strong style="color:var(--success);">AI 優先收錄：</strong>${escapeHtml(meta.include)}</div>
+            <div class="redline-box"><strong style="color:var(--error);">AI 自動排除紅線：</strong>${escapeHtml(meta.exclude)}</div>
+          </div>
+        </section>
+      `;
+    }
+  }
+
+  html += renderControlBar();
+
+  if (items.length === 0) {
+    html += `
+      <div class="card loading-box">
+        <p style="margin:0 0 8px;color:var(--fg);font-weight:600;">目前篩選條件下沒有符合的報導</p>
+        <p style="margin:0;font-size:12px;">您可以清除搜尋條件、關閉「僅顯示已追蹤記者」，或前往「優質記者」追蹤更多路線的記者。</p>
+      </div>
+    `;
+    main.innerHTML = html;
+    bindFeedEvents();
+    return;
+  }
+
+  if (catId === 'home') {
+    // Prefer a multi-outlet cluster or high-quality named-journalist article as Hero
+    const hero = items.find(a => a.clusterOutletCount >= 2 && !a.isAnonymous) || items[0];
+    const rest = items.filter(a => a.id !== hero.id);
+    const hardItems = rest.filter(a => ['politics', 'finance', 'world', 'tech', 'env', 'education'].includes(a.category));
+    const softItems = rest.filter(a => ['sports', 'culture', 'local'].includes(a.category));
+    const weeklyPreview = (weeklyData.items || []).slice(0, 3);
+    const topJournalists = journalistsData.items || [];
+    const hFollowed = hero.journalistId && state.followedJournalists.has(hero.journalistId);
+
+    html += `
+      <section class="hero-grid">
+        <article class="card hero-card" data-article-id="${hero.id}">
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div class="card-meta-left">
+              <span class="badge badge-solid">頭條焦點</span>
+              <span class="cat-label">${escapeHtml(hero.categoryLabel)}</span>
+              <span class="time-label">${formatRelativeTime(hero.publishedAt)}</span>
+              ${hero.clusterOutletCount >= 2 ? `<span class="badge badge-primary">跨媒體對照 ${hero.clusterOutletCount} 家</span>` : ''}
+              <span class="badge badge-success tabular">報導品質 ${hero.scores.overall}</span>
+            </div>
+
+            <h1 class="hero-title">${escapeHtml(hero.calmTitle)}</h1>
+
+            ${state.showClickbait ? `
+              <div class="clickbait-box">
+                <div class="clickbait-label">原媒體標題對照：</div>
+                <p style="margin:0;font-size:12px;" class="time-label">${escapeHtml(hero.originalTitle)}</p>
+              </div>
+            ` : ''}
+
+            <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.65;">${escapeHtml(hero.summary)}</p>
+
+            ${hero.facts && hero.facts.length > 0 ? `
+              <div>
+                <div style="font-size:12px;font-weight:700;margin-bottom:5px;">無加工事實核心：</div>
+                <ul style="margin:0;padding-left:18px;font-size:13px;color:var(--muted);">
+                  ${hero.facts.slice(0, 3).map(f => `<li style="margin-bottom:3px;">${escapeHtml(f)}</li>`).join('')}
+                </ul>
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="card-footer">
+            ${!hero.isAnonymous && hero.journalistId ? `
+              <button class="journalist-chip" data-journalist-id="${hero.journalistId}">
+                <span class="avatar">${escapeHtml(hero.journalistName.slice(0, 1))}</span>
+                <span><strong>${escapeHtml(hero.journalistName)}</strong><span class="time-label">・${escapeHtml(hero.outlet)}</span></span>
+                ${hero.journalistScore ? `<span class="badge badge-success tabular">專業 ${hero.journalistScore}・曝光 +${hero.journalistBoost}%</span>` : ''}
+              </button>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button class="btn btn-sm ${hFollowed ? 'btn-primary' : ''}" data-follow-id="${hero.journalistId}">
+                  ${hFollowed ? '已追蹤記者' : '＋追蹤記者'}
+                </button>
+                <span style="color:var(--primary);font-weight:600;">閱讀詳情與照妖鏡 →</span>
+              </div>
+            ` : `
+              <span class="time-label">${escapeHtml(hero.outlet)}</span>
+              <span style="color:var(--primary);font-weight:600;">閱讀詳情與照妖鏡 →</span>
+            `}
+          </div>
+        </article>
+
+        <aside class="card rail-card">
+          <div>
+            <div class="rail-head">
+              <h2>AI 每週優質專題精選</h2>
+              <button class="text-link" style="color:var(--primary);font-weight:600;" data-jump-tab="weekly">查看全部 →</button>
+            </div>
+            <div>
+              ${weeklyPreview.map(w => `
+                <div class="rail-item" data-article-id="${w.id}">
+                  <div class="card-meta">
+                    <span class="cat-label">${escapeHtml(w.categoryLabel)}</span>
+                    <span class="time-label tabular">AI 深度 ${w.weeklyAiScore}・${w.readMinutes} 分</span>
+                  </div>
+                  <h3>${escapeHtml(w.calmTitle)}</h3>
+                  <div class="time-label">${escapeHtml(w.outlet)}${!w.isAnonymous ? `｜${escapeHtml(w.journalistName)}` : ''}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="rail-cta">
+            <strong style="font-size:13px;">收到 LINE / FB 轉傳可疑新聞？</strong>
+            <span class="time-label">貼上網址或內文，即時還原平實標題並檢測抄社群與情緒誘導。</span>
+            <button class="btn btn-primary" data-jump-tab="analyzer">開啟「新聞卸妝室」即時分析</button>
+          </div>
+        </aside>
+      </section>
+    `;
+
+    if (hardItems.length > 0) {
+      html += `
+        <section class="section-block">
+          <div class="section-header">
+            <div>
+              <h2>公共與知性焦點</h2>
+              <p>政治與政策、財經與產業、國際與地緣、科技與科學、環境與民生、教育與學習</p>
+            </div>
+          </div>
+          <div class="articles-grid">
+            ${hardItems.slice(0, 9).map(renderArticleCard).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    if (softItems.length > 0) {
+      html += `
+        <section class="section-block section-divider">
+          <div class="section-header">
+            <div>
+              <h2>生活溫度、藝文與體育</h2>
+              <p>同樣守住實地採訪與零八卦紅線——排除抖音快文化、啦啦隊炒作與未求證社群農場文</p>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" data-jump-tab="sports">國內外體育</button>
+              <button class="btn btn-sm" data-jump-tab="culture">藝文與流行</button>
+              <button class="btn btn-sm" data-jump-tab="local">在地暖心故事</button>
+            </div>
+          </div>
+          <div class="articles-grid">
+            ${softItems.slice(0, 6).map(renderArticleCard).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    if (topJournalists.length > 0) {
+      html += `
+        <section class="section-block section-divider">
+          <div class="section-header">
+            <div>
+              <h2>高專業權重記者推薦（實時從最新報導計算）</h2>
+              <p>已自動排除「綜合報導／網搜小組」等無署名內容，追蹤具名負責的好記者</p>
+            </div>
+            <button class="text-link" style="color:var(--primary);font-weight:600;" data-jump-tab="journalists">查看全部 ${state.metaStats.journalistsCount} 位記者 →</button>
+          </div>
+          <div class="journalist-grid cols-4">
+            ${topJournalists.map(j => {
+              const followed = state.followedJournalists.has(j.id);
+              return `
+                <div class="card journalist-card" data-journalist-id="${j.id}">
+                  <div style="display:flex;flex-direction:column;gap:8px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                      <div style="display:flex;align-items:center;gap:8px;">
+                        <span class="avatar">${escapeHtml(j.name.slice(0, 1))}</span>
+                        <div>
+                          <div style="font-weight:700;">${escapeHtml(j.name)}</div>
+                          <div class="time-label">${escapeHtml(j.outlet)}</div>
+                        </div>
+                      </div>
+                      <span class="badge badge-success tabular">${j.score}</span>
+                    </div>
+                    <div class="tag-row">
+                      <span class="badge badge-neutral">${escapeHtml(j.primaryBeatLabel)}</span>
+                      ${j.boostPct > 0 ? `<span class="badge badge-primary tabular">曝光 +${j.boostPct}%</span>` : ''}
+                    </div>
+                    <p style="margin:0;font-size:12px;color:var(--muted);">${escapeHtml(j.bio)}</p>
+                  </div>
+                  <div class="card-footer">
+                    <span class="time-label tabular">入選 ${j.articlesCount} 篇</span>
+                    <button class="btn btn-sm ${followed ? 'btn-primary' : ''}" data-follow-id="${j.id}">${followed ? '已追蹤' : '＋追蹤'}</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    }
+  } else {
+    html += `
+      <div class="articles-grid cols-2">
+        ${items.map(renderArticleCard).join('')}
+      </div>
+    `;
+  }
+
+  main.innerHTML = html;
+  bindFeedEvents();
+}
+
+async function renderWeeklyView() {
+  const main = document.getElementById('appMain');
+  main.innerHTML = '<div class="loading-box">正在載入 AI 每週優質專題精選...</div>';
+
+  const data = await api(`/api/weekly?onlySaved=${state.weeklyOnlySaved ? '1' : '0'}`);
+  const items = data.items || [];
+
+  let html = `
+    <section class="card" style="padding:22px;margin-bottom:20px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:14px;">
+      <div style="max-width:680px;">
+        <div class="tag-row" style="margin-bottom:8px;">
+          <span class="badge badge-solid">AI 每週專題特刊</span>
+          <span class="badge badge-neutral">實時篩選自報導者、公視、關鍵評論網、PanSci、Blow 與各線深度報導</span>
+        </div>
+        <h1 class="serif" style="margin:0 0 6px;font-size:22px;">把被演算法淹沒的深度專題，留給週末慢讀</h1>
+        <p style="margin:0;font-size:13px;color:var(--muted);">系統依據調查深度、查證密度、標題誠實度與長尾公共價值自動篩選，附上 30 秒結構化導讀，並將完整閱讀導流回原媒體支持原創團隊。</p>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button id="btnWeeklyAll" class="btn ${!state.weeklyOnlySaved ? 'btn-primary' : ''}">本週精選</button>
+        <button id="btnWeeklySaved" class="btn ${state.weeklyOnlySaved ? 'btn-primary' : ''}">我的稍後讀 (${state.bookmarkedArticles.size})</button>
+      </div>
+    </section>
+  `;
+
+  if (items.length === 0) {
+    html += `<div class="card loading-box">目前尚無收藏的稍後讀專題，點擊專題卡片上的「收藏稍後讀」即可加入。</div>`;
+  } else {
+    html += `
+      <div class="articles-grid cols-2">
+        ${items.map(w => {
+          const isSaved = state.bookmarkedArticles.has(w.id);
+          const b = w.weeklyBriefing || {};
+          return `
+            <article class="card article-card" data-article-id="${w.id}">
+              <div style="display:flex;flex-direction:column;gap:11px;">
+                <div class="card-meta">
+                  <div class="card-meta-left">
+                    <span class="cat-label">${escapeHtml(w.categoryLabel)}</span>
+                    <span class="time-label">• ${escapeHtml(w.outlet)}</span>
+                  </div>
+                  <div class="card-meta-left">
+                    <span class="badge badge-success tabular">AI 深度 ${w.weeklyAiScore}</span>
+                    <span class="time-label tabular">${w.readMinutes} 分</span>
+                  </div>
+                </div>
+
+                <h2 class="serif" style="margin:0;font-size:18px;line-height:1.4;">${escapeHtml(w.calmTitle)}</h2>
+
+                ${b.tags ? `<div class="tag-row">${b.tags.map(t => `<span class="badge badge-neutral">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+
+                <div class="briefing-box">
+                  <div>
+                    <div style="font-size:12px;font-weight:700;color:var(--primary);margin-bottom:3px;">30 秒導讀摘要</div>
+                    <div style="font-size:13px;">${escapeHtml(w.summary)}</div>
+                  </div>
+                  ${w.facts && w.facts.length > 0 ? `
+                    <ul>${w.facts.slice(0, 3).map(f => `<li>${escapeHtml(f)}</li>`).join('')}</ul>
+                  ` : ''}
+                  <div style="padding-top:7px;border-top:1px solid var(--border);font-size:12px;color:var(--muted);">
+                    <strong>來源屬性：</strong>${escapeHtml(b.sourcesSummary || '實地專訪與公開資料查證')}
+                  </div>
+                </div>
+              </div>
+
+              <div class="card-footer">
+                <span class="time-label">
+                  ${!w.isAnonymous ? `執筆：<strong>${escapeHtml(w.journalistName)}</strong>` : `${escapeHtml(w.outlet)} 專題團隊`}
+                </span>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn btn-sm ${isSaved ? 'btn-primary' : ''}" data-bookmark-id="${w.id}">
+                    ${isSaved ? '✓ 已收錄稍後讀' : '收藏稍後讀'}
+                  </button>
+                  <a class="btn btn-primary btn-sm" href="${escapeHtml(w.url)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1">
+                    原媒體閱讀 ↗
+                  </a>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  main.innerHTML = html;
+  document.getElementById('btnWeeklyAll')?.addEventListener('click', () => { state.weeklyOnlySaved = false; renderWeeklyView(); });
+  document.getElementById('btnWeeklySaved')?.addEventListener('click', () => { state.weeklyOnlySaved = true; renderWeeklyView(); });
+  bindFeedEvents();
+}
+
+async function renderJournalistsView() {
+  const main = document.getElementById('appMain');
+  main.innerHTML = '<div class="loading-box">正在載入優質記者評比與檔案庫...</div>';
+
+  const data = await api(`/api/journalists?beat=${encodeURIComponent(state.journalistBeat)}&limit=60`);
+  const items = data.items || [];
+  const beatTabs = [{ id: 'all', label: '全部路線' }, ...state.categories.filter(c => c.id !== 'home')];
+
+  let html = `
+    <section class="card" style="padding:22px;margin-bottom:20px;display:flex;flex-direction:column;gap:12px;">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+        <h1 class="serif" style="margin:0;font-size:22px;">優質記者評比與檔案庫（即時統計）</h1>
+        <span class="badge badge-warning">已排除「綜合報導／網搜小組／生活中心」等未具名文章</span>
+      </div>
+      <p style="margin:0;font-size:13px;color:var(--muted);max-width:780px;">
+        從台灣公開新聞源自動識別具名記者，依所跑路線動態套用五維度專業工法權重（一手查證、標題誠實、平衡脈絡、公共價值、路線深耕），<strong>不評政治立場、不開放網軍按讚刷分</strong>。高分記者在首頁享有正向曝光加權。
+      </p>
+      <div class="tag-row">
+        ${beatTabs.map(b => `
+          <button class="btn btn-sm ${state.journalistBeat === b.id ? 'btn-primary' : ''}" data-beat-filter="${b.id}">${escapeHtml(b.label)}</button>
+        `).join('')}
+      </div>
+    </section>
+  `;
+
+  if (items.length === 0) {
+    html += `<div class="card loading-box">此路線目前尚未累積具名記者檔案，請切換其他路線或點擊右上角「同步最新新聞」。</div>`;
+  } else {
+    html += `
+      <div class="journalist-grid">
+        ${items.map(j => {
+          const followed = state.followedJournalists.has(j.id);
+          return `
+            <div class="card journalist-card" data-journalist-id="${j.id}">
+              <div style="display:flex;flex-direction:column;gap:11px;">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <span class="avatar lg">${escapeHtml(j.name.slice(0, 1))}</span>
+                    <div>
+                      <div style="display:flex;align-items:center;gap:7px;">
+                        <strong style="font-size:16px;">${escapeHtml(j.name)}</strong>
+                        <span class="badge badge-neutral">${escapeHtml(j.primaryBeatLabel)}</span>
+                      </div>
+                      <div class="time-label">${escapeHtml(j.outlet)}・入選 ${j.articlesCount} 篇・查證率 ${j.verifiedRate}%</div>
+                    </div>
+                  </div>
+                  <div style="text-align:right;">
+                    <div class="tabular" style="font-size:22px;font-weight:800;color:var(--primary);line-height:1;">${j.score}</div>
+                    <div class="time-label" style="font-size:12px;">專業指數</div>
+                  </div>
+                </div>
+
+                <p style="margin:0;font-size:13px;color:var(--muted);">${escapeHtml(j.bio)}</p>
+
+                <div class="metrics-mini">
+                  <div class="metric-cell"><span>查證</span><strong class="tabular">${j.metrics.verify}</strong></div>
+                  <div class="metric-cell"><span>標題</span><strong class="tabular">${j.metrics.title}</strong></div>
+                  <div class="metric-cell"><span>脈絡</span><strong class="tabular">${j.metrics.balance}</strong></div>
+                  <div class="metric-cell"><span>公共</span><strong class="tabular">${j.metrics.publicVal}</strong></div>
+                  <div class="metric-cell"><span>深耕</span><strong class="tabular">${j.metrics.depth}</strong></div>
+                </div>
+
+                <div class="tag-row">
+                  ${j.boostPct > 0 ? `<span class="badge badge-primary tabular">首頁曝光加權 +${j.boostPct}%</span>` : ''}
+                  ${j.badges.map(b => `<span class="badge badge-success">${escapeHtml(b)}</span>`).join('')}
+                </div>
+              </div>
+
+              <div class="card-footer">
+                <span style="color:var(--primary);font-weight:600;">展開五維雷達圖與代表作 →</span>
+                <button class="btn btn-sm ${followed ? 'btn-primary' : ''}" data-follow-id="${j.id}">
+                  ${followed ? '已追蹤記者' : '＋追蹤記者'}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  main.innerHTML = html;
+  main.querySelectorAll('[data-beat-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.journalistBeat = btn.dataset.beatFilter;
+      renderJournalistsView();
+    });
+  });
+  bindFeedEvents();
+}
+
+async function renderAnalyzerView() {
+  const main = document.getElementById('appMain');
+
+  // Run initial preset analysis if empty
+  if (!state.analyzerResult) {
+    try {
+      const resp = await api('/api/analyze', {
+        method: 'POST',
+        body: JSON.stringify({ title: state.analyzerTitle, body: state.analyzerBody })
+      });
+      state.analyzerResult = resp.result;
+    } catch {
+      state.analyzerResult = null;
+    }
+  }
+
+  const r = state.analyzerResult;
+  const sb = r ? r.sourceBreakdown : { primary: 0, official: 0, expert: 0, social: 0 };
+  const pass = r && !r.noise.isNoise && r.scores.overall >= 72;
+
+  main.innerHTML = `
+    <section class="card" style="padding:22px;margin-bottom:20px;">
+      <h1 class="serif" style="margin:0 0 6px;font-size:22px;">新聞卸妝室（即時網址／內文拆解工具）</h1>
+      <p style="margin:0;font-size:13px;color:var(--muted);">
+        貼上親友在 LINE、FB 或 Threads 轉傳的新聞網址，或直接貼上標題與內文，系統立即進行平實標題還原、操弄手法檢測、來源含金量透視與 X 光標註。
+      </p>
+    </section>
+
+    <div class="two-col-layout">
+      <div class="card" style="padding:20px;display:flex;flex-direction:column;gap:14px;">
+        <div>
+          <div style="font-size:12px;font-weight:700;margin-bottom:7px;">一鍵套用台灣常見案例測試：</div>
+          <div class="tag-row">
+            ${ANALYZER_PRESETS.map(p => `<button class="btn btn-sm" data-preset="${p.id}">${escapeHtml(p.label)}</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="anUrl">新聞網址（選填，留空則直接分析下方標題與內文）</label>
+          <input id="anUrl" type="url" placeholder="https://..." value="${escapeHtml(state.analyzerPresetUrl)}" />
+        </div>
+
+        <div class="field-group">
+          <label for="anTitle">新聞原標題</label>
+          <input id="anTitle" type="text" value="${escapeHtml(state.analyzerTitle)}" />
+        </div>
+
+        <div class="field-group">
+          <label for="anBody">新聞內文／摘要</label>
+          <textarea id="anBody" rows="7">${escapeHtml(state.analyzerBody)}</textarea>
+        </div>
+
+        <button id="btnDoAnalyze" class="btn btn-primary" style="padding:10px;">立即卸妝拆解</button>
+      </div>
+
+      <div class="card" style="padding:22px;display:flex;flex-direction:column;gap:16px;">
+        ${r ? `
+          <div class="${pass ? 'badge-success' : 'badge-error'}" style="padding:13px 15px;border-radius:5px;">
+            <div style="font-size:14px;font-weight:700;">
+              ${r.noise.isNoise
+                ? `系統攔截：${escapeHtml(r.noise.reasonCategory)}`
+                : (pass ? `通過入口網品質標準（綜合品質 ${r.scores.overall} 分）` : `品質偏低（綜合品質 ${r.scores.overall} 分，建議交叉查證）`)}
+            </div>
+            <div style="font-size:12px;margin-top:4px;opacity:0.92;">
+              ${r.noise.isNoise ? escapeHtml(r.noise.reasonDetail) : escapeHtml(r.missingAngles)}
+            </div>
+          </div>
+
+          <div>
+            <div class="time-label" style="font-weight:600;margin-bottom:5px;">NHK 式平實標題還原（分類歸屬：${escapeHtml(r.category)}）：</div>
+            <div class="serif" style="font-size:18px;font-weight:700;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:5px;">
+              ${escapeHtml(r.calmTitle)}
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div class="bar-row-head">
+              <strong>消息來源含金量透視</strong>
+              <span class="time-label tabular">一手查證 ${sb.primary}% ｜ 官方/報告 ${sb.official}% ｜ 專家 ${sb.expert}% ｜ 社群灌水 ${sb.social}%</span>
+            </div>
+            <div class="stacked-bar">
+              <div style="width:${sb.primary}%;background:var(--success);"></div>
+              <div style="width:${sb.official}%;background:var(--primary);"></div>
+              <div style="width:${sb.expert}%;background:var(--warning);"></div>
+              <div style="width:${sb.social}%;background:var(--error);"></div>
+            </div>
+          </div>
+
+          <div>
+            <div style="font-size:12px;font-weight:700;margin-bottom:6px;">偵測到的標題與敘事手法：</div>
+            ${r.clickbaitTags.length > 0
+              ? `<div class="tag-row">${r.clickbaitTags.map(t => `<span class="badge badge-error">${escapeHtml(t)}</span>`).join('')}</div>`
+              : `<span class="badge badge-success">未偵測到明顯釣魚或情緒操弄手法</span>`}
+          </div>
+
+          <div style="padding-top:12px;border-top:1px solid var(--border);">
+            <div class="bar-row-head" style="margin-bottom:8px;">
+              <strong>內文 X 光標註</strong>
+              <span style="display:flex;gap:10px;font-size:12px;">
+                <span class="hl-fact">可查證線索</span>
+                <span class="hl-vague">模糊／社群來源</span>
+                <span class="hl-emotion">情緒誘導</span>
+              </span>
+            </div>
+            <div style="padding:13px;background:var(--bg);border:1px solid var(--border);border-radius:5px;line-height:1.85;font-size:13px;">
+              ${(r.xraySegments || []).map(s => {
+                if (s.type === 'fact') return `<span class="hl-fact">${escapeHtml(s.text)}</span>`;
+                if (s.type === 'emotion') return `<span class="hl-emotion">${escapeHtml(s.text)}</span>`;
+                if (s.type === 'vague') return `<span class="hl-vague">${escapeHtml(s.text)}</span>`;
+                return escapeHtml(s.text);
+              }).join('')}
+            </div>
+          </div>
+        ` : '<div class="loading-box">請點選左側案例或貼上新聞內容開始分析。</div>'}
+      </div>
+    </div>
+  `;
+
+  main.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const p = ANALYZER_PRESETS.find(x => x.id === btn.dataset.preset);
+      if (!p) return;
+      state.analyzerPresetUrl = '';
+      state.analyzerTitle = p.title;
+      state.analyzerBody = p.body;
+      const resp = await api('/api/analyze', {
+        method: 'POST',
+        body: JSON.stringify({ title: p.title, body: p.body })
+      });
+      state.analyzerResult = resp.result;
+      renderAnalyzerView();
+      showToast(`已完成「${p.label}」即時拆解`);
+    });
+  });
+
+  document.getElementById('btnDoAnalyze')?.addEventListener('click', async () => {
+    const url = document.getElementById('anUrl').value.trim();
+    const title = document.getElementById('anTitle').value.trim();
+    const body = document.getElementById('anBody').value.trim();
+    state.analyzerPresetUrl = url;
+    state.analyzerTitle = title;
+    state.analyzerBody = body;
+    const btn = document.getElementById('btnDoAnalyze');
+    btn.textContent = '分析中...';
+    btn.disabled = true;
+    try {
+      const resp = await api('/api/analyze', {
+        method: 'POST',
+        body: JSON.stringify({ url, title, body })
+      });
+      state.analyzerResult = resp.result;
+      if (url && !title) {
+        state.analyzerTitle = resp.result.originalTitle;
+        state.analyzerBody = resp.result.summary;
+      }
+      renderAnalyzerView();
+      showToast('新聞卸妝分析完成');
+    } catch (err) {
+      showToast(err.message);
+      btn.textContent = '立即卸妝拆解';
+      btn.disabled = false;
+    }
+  });
+}
+
+async function renderCharterView() {
+  const main = document.getElementById('appMain');
+  main.innerHTML = '<div class="loading-box">正在載入編輯憲章與即時過濾透明報告...</div>';
+
+  const data = await api('/api/transparency');
+
+  main.innerHTML = `
+    <section class="card" style="padding:22px;margin-bottom:20px;">
+      <h1 class="serif" style="margin:0 0 6px;font-size:22px;">編輯憲章、即時過濾透明統計與公開更正紀錄</h1>
+      <p style="margin:0;font-size:13px;color:var(--muted);max-width:780px;">
+        公信力來自「演算法可解釋、攔截紀錄可檢驗、錯誤公開更正」。以下所有攔截數據與名單皆來自本系統從台灣公開 RSS 實時過濾的真實紀錄。
+      </p>
+    </section>
+
+    <div class="two-col-equal" style="margin-bottom:20px;">
+      <section class="card" style="padding:20px;display:flex;flex-direction:column;gap:12px;">
+        <h2 style="margin:0;font-size:16px;padding-bottom:10px;border-bottom:1px solid var(--border);">五大公信力編輯憲章</h2>
+        <ol style="margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:8px;">
+          <li><strong style="color:var(--fg);">評專業不評立場</strong>：記者評分僅基於一手查證、標題誠實、平衡脈絡、公共價值與路線深耕，政治立場權重永遠為 0%。</li>
+          <li><strong style="color:var(--fg);">反網軍人氣刷分</strong>：系統不開放情緒按讚影響排序或記者分數，僅受理附佐證依據的事實勘誤回報。</li>
+          <li><strong style="color:var(--fg);">並排對照取代獨斷裁決</strong>：透過跨媒體事件聚類，並列不同光譜媒體切入點與一手公報連結。</li>
+          <li><strong style="color:var(--fg);">尊重原創與流量導回</strong>：不全文爬取轉載，所有深度專題皆直接導回原媒體頁面。</li>
+          <li><strong style="color:var(--fg);">公開更正日誌</strong>：任何誤判或權重調整皆留存於本頁公開日誌，供公眾長期檢驗。</li>
+        </ol>
+      </section>
+
+      <section class="card" style="padding:20px;display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--border);">
+          <h2 style="margin:0;font-size:16px;">實時噪音過濾透明統計</h2>
+          <span class="badge badge-primary tabular">累計攔截 ${data.totalNoise} 則</span>
+        </div>
+        ${data.noiseBreakdown.length === 0
+          ? '<p class="time-label">目前尚未有攔截紀錄。</p>'
+          : data.noiseBreakdown.map(b => `
+              <div class="bar-row">
+                <div class="bar-row-head">
+                  <span>${escapeHtml(b.label)}</span>
+                  <span class="time-label tabular">${b.count} 則 (${b.pct}%)</span>
+                </div>
+                <div class="bar-track"><div class="bar-fill" style="width:${b.pct}%;"></div></div>
+              </div>
+            `).join('')}
+      </section>
+    </div>
+
+    <!-- Real Intercepted Noise Sample Audit Table -->
+    <section class="card" style="padding:20px;margin-bottom:20px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--border);">
+        <h2 style="margin:0;font-size:16px;">最近自動攔截實證名單（透明稽核）</h2>
+        <span class="time-label">這些真實新聞已被擋在首頁之外，確保您不被演算法與農場標題轟炸</span>
+      </div>
+      ${data.recentBlocked.length === 0 ? '<p class="time-label">尚無資料</p>' : `
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${data.recentBlocked.slice(0, 10).map(item => `
+            <div style="padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:4px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px;">
+              <div style="display:flex;flex-direction:column;gap:4px;">
+                <div><strong>${escapeHtml(item.outlet)}</strong>｜<span style="text-decoration:line-through;color:var(--muted);">${escapeHtml(item.original_title)}</span></div>
+                <div class="tag-row">
+                  <span class="badge badge-error">${escapeHtml(item.reason_category)}</span>
+                  ${item.detectedKeywords.map(k => `<span class="badge badge-neutral">關鍵詞：${escapeHtml(k)}</span>`).join('')}
+                </div>
+              </div>
+              <span class="time-label">${formatRelativeTime(item.filtered_at)}</span>
+            </div>
+          `).join('')}
+        </div>
+      `}
+    </section>
+
+    <!-- Public Correction Log + Real Submission Form -->
+    <section class="card" style="padding:20px;display:flex;flex-direction:column;gap:16px;">
+      <h2 style="margin:0;font-size:16px;padding-bottom:10px;border-bottom:1px solid var(--border);">公開更正與事實勘誤日誌（Correction Log）</h2>
+
+      <form id="correctionForm" style="padding:14px;background:var(--surface);border:1px solid var(--border);border-radius:5px;display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="field-group">
+          <label for="corrType">回報類型</label>
+          <select id="corrType">
+            <option value="事實勘誤回報">事實勘誤回報</option>
+            <option value="噪音誤擋申訴">噪音誤擋申訴</option>
+            <option value="記者歸屬修正">記者歸屬修正</option>
+            <option value="分類調整建議">分類調整建議</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="corrTarget">涉及新聞標題或記者（選填）</label>
+          <input id="corrTarget" type="text" placeholder="例如：某篇財經報導或某位記者姓名" />
+        </div>
+        <div class="field-group" style="grid-column:1 / -1;">
+          <label for="corrEvidence">佐證來源網址（官方公報、原始統計或原媒體連結，選填）</label>
+          <input id="corrEvidence" type="url" placeholder="https://..." />
+        </div>
+        <div class="field-group" style="grid-column:1 / -1;">
+          <label for="corrDetail">具體勘誤說明（至少 8 字，將公開記錄於日誌）</label>
+          <textarea id="corrDetail" rows="2" placeholder="請描述具體事實誤差或分類誤判原因..." required></textarea>
+        </div>
+        <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;">
+          <button type="submit" class="btn btn-primary">提交公開勘誤紀錄</button>
+        </div>
+      </form>
+
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${data.corrections.map(c => `
+          <div style="padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:4px;font-size:13px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:5px;font-size:12px;">
+              <strong class="tabular">${escapeHtml(c.created_at.slice(0, 10))}</strong>
+              <span class="badge badge-primary">${escapeHtml(c.type)}</span>
+              <span class="badge badge-success">${escapeHtml(c.status)}</span>
+              ${c.target_title ? `<span class="time-label">對象：${escapeHtml(c.target_title)}</span>` : ''}
+            </div>
+            <p style="margin:0;color:var(--muted);">${escapeHtml(c.detail)}</p>
+            ${c.evidence_url ? `<div style="margin-top:4px;font-size:12px;"><a href="${escapeHtml(c.evidence_url)}" target="_blank" rel="noopener noreferrer">檢視佐證連結 ↗</a></div>` : ''}
+          </div>
+        `).join('')}
+      </div>
+    </section>
+  `;
+
+  document.getElementById('correctionForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api('/api/corrections', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: document.getElementById('corrType').value,
+          targetTitle: document.getElementById('corrTarget').value,
+          evidenceUrl: document.getElementById('corrEvidence').value,
+          detail: document.getElementById('corrDetail').value
+        })
+      });
+      showToast('已公開登錄您的事實勘誤回報');
+      renderCharterView();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
+// =========================================================================
+// OVERLAYS: EVENT DETAIL (CROSS-SPECTRUM) & JOURNALIST PROFILE
+// =========================================================================
+function openOverlay(metaText, html) {
+  document.getElementById('overlayHeaderMeta').textContent = metaText;
+  document.getElementById('overlayContent').innerHTML = html;
+  document.getElementById('overlayBackdrop').classList.remove('hidden');
+  document.getElementById('overlayPanel').scrollTop = 0;
+  document.body.style.overflow = 'hidden';
+}
+
+function closeOverlay() {
+  document.getElementById('overlayBackdrop').classList.add('hidden');
+  document.body.style.overflow = '';
+}
+
+async function openArticleDetail(articleId) {
+  openOverlay('載入事件詳情...', '<div class="loading-box">正在載入報導詳情與跨媒體對照...</div>');
+  try {
+    const { article: a, journalist: j, clusterArticles } = await api(`/api/articles/${articleId}`);
+    const isFollowed = j && state.followedJournalists.has(j.id);
+    const isSaved = state.bookmarkedArticles.has(a.id);
+    const sb = a.sourceBreakdown;
+
+    const html = `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="tag-row">
+          <span class="badge badge-solid">${escapeHtml(a.categoryLabel)}</span>
+          <span class="badge badge-neutral">${escapeHtml(a.spectrumLabel)}</span>
+          <span class="badge badge-success tabular">報導品質 ${a.scores.overall}</span>
+          <span class="time-label">${formatRelativeTime(a.publishedAt)}</span>
+        </div>
+
+        <h1 class="serif" style="margin:0;font-size:23px;line-height:1.38;">${escapeHtml(a.calmTitle)}</h1>
+
+        ${a.clickbaitTags.length > 0 ? `
+          <div class="clickbait-box">
+            <div class="clickbait-label">原媒體標題對照（系統已自動去聳動化）：</div>
+            <p class="clickbait-orig">${escapeHtml(a.originalTitle)}</p>
+            <div class="tag-row">${a.clickbaitTags.map(t => `<span class="badge badge-error">${escapeHtml(t)}</span>`).join('')}</div>
+          </div>
+        ` : ''}
+
+        <!-- Attribution & Original Redirect -->
+        <div class="card" style="padding:15px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
+          ${j ? `
+            <button class="journalist-chip" data-ov-journalist="${j.id}">
+              <span class="avatar lg" style="width:38px;height:38px;font-size:15px;">${escapeHtml(j.name.slice(0, 1))}</span>
+              <div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <strong style="font-size:14px;">${escapeHtml(j.name)}</strong>
+                  <span class="badge badge-success tabular">專業 ${j.score}</span>
+                </div>
+                <div class="time-label">${escapeHtml(a.outlet)}・點擊檢視記者五維雷達圖與代表作</div>
+              </div>
+            </button>
+          ` : `
+            <div>
+              <strong>${escapeHtml(a.outlet)}</strong>
+              <div class="time-label">此報導未標註具名記者（${escapeHtml(a.journalistName)}）</div>
+            </div>
+          `}
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            ${j ? `<button class="btn btn-sm ${isFollowed ? 'btn-primary' : ''}" data-ov-follow="${j.id}">${isFollowed ? '已追蹤記者' : '＋追蹤記者'}</button>` : ''}
+            <button class="btn btn-sm ${isSaved ? 'btn-primary' : ''}" data-ov-bookmark="${a.id}">${isSaved ? '✓ 已收錄稍後讀' : '稍後讀'}</button>
+            <a class="btn btn-primary btn-sm" href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer">前往原媒體讀全文 ↗</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1. Fact Core -->
+      <section class="card" style="padding:18px;">
+        <h2 style="margin:0 0 10px;font-size:15px;">一、無加工事實摘要</h2>
+        <ul style="margin:0;padding-left:18px;font-size:14px;line-height:1.7;">
+          ${(a.facts || []).map(f => `<li style="margin-bottom:5px;">${escapeHtml(f)}</li>`).join('')}
+        </ul>
+      </section>
+
+      <!-- 2. Cross-Spectrum Comparison -->
+      <section class="card" style="padding:18px;">
+        <div style="margin-bottom:12px;">
+          <h2 style="margin:0 0 4px;font-size:15px;">二、跨立場媒體照妖鏡（同事件多方對照）</h2>
+          <p style="margin:0;font-size:12px;color:var(--muted);">
+            ${clusterArticles.length >= 2
+              ? `系統自動偵測到共有 ${clusterArticles.length} 篇跨來源報導追蹤同一事件，並排檢視各媒體下標與切入差異：`
+              : '目前資料庫中僅收錄單一媒體報導此事件；下次同步若偵測到其他光譜媒體跟進，系統將自動並排對照。'}
+          </p>
+        </div>
+        ${clusterArticles.length >= 2 ? `
+          <div class="spectrum-grid">
+            ${clusterArticles.map(peer => `
+              <div class="spectrum-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:7px;border-bottom:1px solid var(--border);">
+                  <strong style="color:var(--primary);">${escapeHtml(peer.spectrumLabel)}</strong>
+                  <span class="time-label">${escapeHtml(peer.outlet)}</span>
+                </div>
+                <div>
+                  <div style="font-weight:700;margin-bottom:3px;">原媒體標題：</div>
+                  <div>${escapeHtml(peer.originalTitle)}</div>
+                </div>
+                <div>
+                  <div style="font-weight:700;margin-bottom:3px;">敘事摘要：</div>
+                  <div style="color:var(--muted);">${escapeHtml(peer.summary.slice(0, 110))}...</div>
+                </div>
+                <div style="margin-top:auto;padding-top:8px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+                  <span class="badge ${peer.clickbaitTags.length === 0 ? 'badge-success' : 'badge-warning'}">
+                    ${peer.clickbaitTags.length === 0 ? '平實標題' : `含 ${peer.clickbaitTags.length} 項釣魚特徵`}
+                  </span>
+                  <a href="${escapeHtml(peer.url)}" target="_blank" rel="noopener noreferrer">原文 ↗</a>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      </section>
+
+      <!-- 3. Primary Sources -->
+      <section class="card" style="padding:18px;">
+        <h2 style="margin:0 0 10px;font-size:15px;">三、一手公開資料與原媒體導流</h2>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${(a.primarySources || []).map(ps => `
+            <a href="${escapeHtml(ps.url)}" target="_blank" rel="noopener noreferrer"
+              style="padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:4px;display:flex;justify-content:space-between;align-items:center;gap:10px;text-decoration:none;color:var(--fg);">
+              <span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="badge badge-primary">${escapeHtml(ps.type)}</span>
+                <span style="font-size:13px;font-weight:500;">${escapeHtml(ps.title)}</span>
+              </span>
+              <span style="color:var(--primary);font-size:12px;flex-shrink:0;">開啟 ↗</span>
+            </a>
+          `).join('')}
+        </div>
+      </section>
+
+      <!-- 4. X-Ray Source Quality -->
+      <section class="card" style="padding:18px;display:flex;flex-direction:column;gap:12px;">
+        <h2 style="margin:0;font-size:15px;">四、新聞 X 光檢視（來源組成與遺漏檢核）</h2>
+        <div class="bar-row">
+          <div class="bar-row-head">
+            <strong>來源含金量分佈</strong>
+            <span class="time-label tabular">一手採訪 ${sb.primary}% ｜ 官方/統計 ${sb.official}% ｜ 專家 ${sb.expert}% ｜ 社群抄文 ${sb.social}%</span>
+          </div>
+          <div class="stacked-bar">
+            <div style="width:${sb.primary}%;background:var(--success);"></div>
+            <div style="width:${sb.official}%;background:var(--primary);"></div>
+            <div style="width:${sb.expert}%;background:var(--warning);"></div>
+            <div style="width:${sb.social}%;background:var(--error);"></div>
+          </div>
+        </div>
+        <div style="padding:12px 14px;background:var(--bg);border:1px solid var(--border);border-radius:5px;line-height:1.85;font-size:13px;">
+          ${(a.xraySegments || []).map(s => {
+            if (s.type === 'fact') return `<span class="hl-fact">${escapeHtml(s.text)}</span>`;
+            if (s.type === 'emotion') return `<span class="hl-emotion">${escapeHtml(s.text)}</span>`;
+            if (s.type === 'vague') return `<span class="hl-vague">${escapeHtml(s.text)}</span>`;
+            return escapeHtml(s.text);
+          }).join('')}
+        </div>
+        <p style="margin:0;font-size:13px;color:var(--muted);"><strong>識讀提醒：</strong>${escapeHtml(a.missingAngles)}</p>
+      </section>
+    `;
+
+    openOverlay(`${a.categoryLabel}｜${a.outlet}`, html);
+
+    const content = document.getElementById('overlayContent');
+    content.querySelector('[data-ov-journalist]')?.addEventListener('click', e => {
+      openJournalistDetail(e.currentTarget.dataset.ovJournalist);
+    });
+    content.querySelector('[data-ov-follow]')?.addEventListener('click', async e => {
+      await toggleFollow(e.currentTarget.dataset.ovFollow);
+      openArticleDetail(articleId);
+    });
+    content.querySelector('[data-ov-bookmark]')?.addEventListener('click', async e => {
+      await toggleBookmark(e.currentTarget.dataset.ovBookmark);
+      openArticleDetail(articleId);
+    });
+  } catch (err) {
+    openOverlay('載入失敗', `<div class="loading-box">${escapeHtml(err.message)}</div>`);
+  }
+}
+
+async function openJournalistDetail(jId) {
+  openOverlay('載入記者檔案...', '<div class="loading-box">正在讀取記者五維度專業檔案...</div>');
+  try {
+    const { journalist: j, articles } = await api(`/api/journalists/${jId}`);
+    const followed = state.followedJournalists.has(j.id);
+
+    const html = `
+      <div class="card" style="padding:20px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:14px;">
+        <div style="display:flex;align-items:flex-start;gap:14px;">
+          <span class="avatar lg">${escapeHtml(j.name.slice(0, 1))}</span>
+          <div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+              <h1 class="serif" style="margin:0;font-size:22px;">${escapeHtml(j.name)}</h1>
+              <span class="badge badge-neutral">${escapeHtml(j.primaryBeatLabel)}</span>
+              ${j.boostPct > 0 ? `<span class="badge badge-primary tabular">首頁曝光加權 +${j.boostPct}%</span>` : ''}
+            </div>
+            <div class="time-label" style="margin-top:4px;">${escapeHtml(j.outlet)}・本期入選 ${j.articlesCount} 篇高品質報導</div>
+            <p style="margin:8px 0 0;font-size:13px;color:var(--muted);max-width:520px;">${escapeHtml(j.bio)}</p>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
+          <div style="text-align:right;">
+            <div class="tabular" style="font-size:28px;font-weight:800;color:var(--primary);line-height:1;">${j.score}</div>
+            <div class="time-label">專業綜合指數</div>
+          </div>
+          <button id="btnProfileFollow" class="btn ${followed ? 'btn-primary' : ''}">
+            ${followed ? '✓ 已追蹤此記者' : '＋ 追蹤此記者'}
+          </button>
+        </div>
+      </div>
+
+      <div class="two-col-equal">
+        <div class="card" style="padding:18px;">
+          <h2 style="margin:0 0 8px;font-size:14px;">五維度新聞專業工法雷達圖</h2>
+          ${buildRadarSVG(j.metrics)}
+        </div>
+        <div class="card" style="padding:18px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <h2 style="margin:0;font-size:14px;">公開計分權重與透明指標</h2>
+            <p style="margin:0;padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:4px;font-size:12px;color:var(--muted);">
+              ${escapeHtml(j.weightNote)}
+            </p>
+            <div style="font-size:12px;display:flex;flex-direction:column;gap:7px;">
+              <div style="display:flex;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--border);">
+                <span class="time-label">一手採訪／官方數據查證率</span>
+                <strong class="tabular">${j.verifiedRate}%</strong>
+              </div>
+              <div style="display:flex;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--border);">
+                <span class="time-label">首頁曝光加權</span>
+                <strong class="tabular" style="color:var(--primary);">+${j.boostPct}%</strong>
+              </div>
+              <div style="display:flex;justify-content:space-between;">
+                <span class="time-label">政治立場加減分</span>
+                <strong style="color:var(--success);">0%（嚴格隔離立場）</strong>
+              </div>
+            </div>
+          </div>
+          <div class="tag-row">
+            ${j.badges.map(b => `<span class="badge badge-success">${escapeHtml(b)}</span>`).join('')}
+          </div>
+        </div>
+      </div>
+
+      <section style="display:flex;flex-direction:column;gap:10px;">
+        <h2 style="margin:0;font-size:15px;">${escapeHtml(j.name)} 的入選報導（${articles.length} 篇）</h2>
+        ${articles.map(a => `
+          <div class="card article-card" data-ov-article="${a.id}" style="padding:14px;">
+            <div class="card-meta">
+              <span class="cat-label">${escapeHtml(a.categoryLabel)}</span>
+              <span class="time-label">${formatRelativeTime(a.publishedAt)}</span>
+            </div>
+            <h3 class="article-title">${escapeHtml(a.calmTitle)}</h3>
+            <p class="article-summary">${escapeHtml(a.summary)}</p>
+          </div>
+        `).join('')}
+      </section>
+    `;
+
+    openOverlay(`優質記者檔案｜${j.name}（${j.outlet}）`, html);
+    document.getElementById('btnProfileFollow')?.addEventListener('click', async () => {
+      await toggleFollow(j.id);
+      openJournalistDetail(j.id);
+    });
+    document.querySelectorAll('[data-ov-article]').forEach(el => {
+      el.addEventListener('click', () => openArticleDetail(el.dataset.ovArticle));
+    });
+  } catch (err) {
+    openOverlay('載入失敗', `<div class="loading-box">${escapeHtml(err.message)}</div>`);
+  }
+}
+
+// =========================================================================
+// MUTATIONS & EVENT BINDINGS
+// =========================================================================
+async function toggleFollow(jId) {
+  const isFollowed = state.followedJournalists.has(jId);
+  const method = isFollowed ? 'DELETE' : 'POST';
+  const res = await api(`/api/journalists/${jId}/follow`, { method });
+  state.followedJournalists = new Set(res.followedJournalists);
+  document.getElementById('followedCountBadge').textContent = state.followedJournalists.size;
+  showToast(isFollowed ? '已取消追蹤此記者' : '已追蹤此記者（可從上方「追蹤記者」檢視專屬報導流）');
+  renderCurrentView();
+}
+
+async function toggleBookmark(articleId) {
+  const isSaved = state.bookmarkedArticles.has(articleId);
+  const method = isSaved ? 'DELETE' : 'POST';
+  const res = await api(`/api/bookmarks/${articleId}`, { method });
+  state.bookmarkedArticles = new Set(res.bookmarkedArticles);
+  document.getElementById('savedCountBadge').textContent = state.bookmarkedArticles.size;
+  showToast(isSaved ? '已從稍後讀移除' : '已收錄至「稍後讀」週末閱讀清單');
+  renderCurrentView();
+}
+
+function bindFeedEvents() {
+  const main = document.getElementById('appMain');
+
+  main.querySelectorAll('[data-stop-prop]').forEach(el => {
+    el.addEventListener('click', e => e.stopPropagation());
+  });
+
+  main.querySelectorAll('[data-article-id]').forEach(el => {
+    el.addEventListener('click', () => openArticleDetail(el.dataset.articleId));
+  });
+
+  main.querySelectorAll('[data-journalist-id]').forEach(el => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      openJournalistDetail(el.dataset.journalistId);
+    });
+  });
+
+  main.querySelectorAll('[data-follow-id]').forEach(el => {
+    el.addEventListener('click', async e => {
+      e.stopPropagation();
+      try { await toggleFollow(el.dataset.followId); } catch (err) { showToast(err.message); }
+    });
+  });
+
+  main.querySelectorAll('[data-bookmark-id]').forEach(el => {
+    el.addEventListener('click', async e => {
+      e.stopPropagation();
+      try { await toggleBookmark(el.dataset.bookmarkId); } catch (err) { showToast(err.message); }
+    });
+  });
+
+  main.querySelectorAll('[data-jump-tab]').forEach(el => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      state.activeTab = el.dataset.jumpTab;
+      state.onlyFollowed = false;
+      renderNav();
+      renderCurrentView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+
+  document.getElementById('toggleClickbait')?.addEventListener('change', e => {
+    state.showClickbait = e.target.checked;
+    renderCurrentView();
+  });
+
+  document.getElementById('toggleTopJ')?.addEventListener('change', e => {
+    state.onlyTopJournalists = e.target.checked;
+    renderCurrentView();
+  });
+
+  document.getElementById('btnClearFollowed')?.addEventListener('click', () => {
+    state.onlyFollowed = false;
+    document.getElementById('btnFollowedFeed').classList.remove('active');
+    renderCurrentView();
+  });
+}
+
+function renderCurrentView() {
+  if (state.activeTab === 'weekly') return renderWeeklyView();
+  if (state.activeTab === 'journalists') return renderJournalistsView();
+  if (state.activeTab === 'analyzer') return renderAnalyzerView();
+  if (state.activeTab === 'charter') return renderCharterView();
+  return renderHomeOrCategory(state.activeTab);
+}
+
+// =========================================================================
+// INITIALIZATION
+// =========================================================================
+async function init() {
+  applyTheme();
+
+  const now = new Date();
+  document.getElementById('currentDateText').textContent = now.toLocaleDateString('zh-TW', {
+    year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'
+  });
+
+  // Global Header Actions
+  document.getElementById('btnThemeToggle').addEventListener('click', () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('cheng_theme', state.theme);
+    applyTheme();
+  });
+
+  document.getElementById('btnBrandHome').addEventListener('click', () => {
+    state.activeTab = 'home';
+    state.onlyFollowed = false;
+    document.getElementById('btnFollowedFeed').classList.remove('active');
+    renderNav();
+    renderCurrentView();
+  });
+
+  document.getElementById('btnTopCharter').addEventListener('click', () => {
+    state.activeTab = 'charter';
+    renderNav();
+    renderCurrentView();
+  });
+
+  document.getElementById('btnOpenNoiseLog').addEventListener('click', () => {
+    state.activeTab = 'charter';
+    renderNav();
+    renderCurrentView();
+  });
+
+  document.getElementById('btnFollowedFeed').addEventListener('click', () => {
+    state.activeTab = 'home';
+    state.onlyFollowed = !state.onlyFollowed;
+    document.getElementById('btnFollowedFeed').classList.toggle('active', state.onlyFollowed);
+    renderNav();
+    renderCurrentView();
+  });
+
+  document.getElementById('btnSavedWeekly').addEventListener('click', () => {
+    state.activeTab = 'weekly';
+    state.weeklyOnlySaved = true;
+    renderNav();
+    renderCurrentView();
+  });
+
+  let searchTimer = null;
+  document.getElementById('searchInput').addEventListener('input', e => {
+    state.searchQuery = e.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      if (['weekly', 'journalists', 'analyzer', 'charter'].includes(state.activeTab)) {
+        state.activeTab = 'home';
+        renderNav();
+      }
+      renderCurrentView();
+    }, 220);
+  });
+
+  document.getElementById('btnRefreshFeeds').addEventListener('click', async () => {
+    const btn = document.getElementById('btnRefreshFeeds');
+    const lbl = document.getElementById('syncLabel');
+    btn.classList.add('spinning');
+    btn.disabled = true;
+    lbl.textContent = '同步 24 來源中...';
+    try {
+      const res = await api('/api/ingest/refresh', { method: 'POST' });
+      await loadMeta();
+      renderCurrentView();
+      showToast(`同步完成：收錄 ${res.stats.passedCount} 篇、攔截噪音 ${res.stats.filteredCount} 則、聚類 ${res.stats.clustersCount} 組事件`);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.classList.remove('spinning');
+      btn.disabled = false;
+      lbl.textContent = '同步最新新聞';
+    }
+  });
+
+  // Overlay close
+  document.getElementById('btnCloseOverlay').addEventListener('click', closeOverlay);
+  document.getElementById('overlayBackdrop').addEventListener('click', e => {
+    if (e.target.id === 'overlayBackdrop') closeOverlay();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeOverlay();
+  });
+
+  await loadMeta();
+  renderNav();
+  await renderCurrentView();
+}
+
+init().catch(err => {
+  document.getElementById('appMain').innerHTML = `<div class="card loading-box">初始化失敗：${escapeHtml(err.message)}</div>`;
+});

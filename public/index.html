@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>澄訊 CHENG NEWS｜台灣公共利益新聞入口</title>
+  <meta name="description" content="以日本 NHK 公共廣播精神打造的台灣新聞入口網：過濾低公共價值噪音、還原平實標題、跨媒體立場對照、優質記者評比加權與 AI 每週深度專題。" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <!-- Top Utility Bar -->
+    <div class="utility-bar">
+      <div class="container utility-inner">
+        <div class="utility-left">
+          <span id="currentDateText" class="date-label"></span>
+          <span class="sep hide-sm">|</span>
+          <button id="btnOpenNoiseLog" class="text-link hide-sm">
+            已自動攔截 <strong id="headerNoiseCount" class="tabular">0</strong> 則低公共價值與社群抄文・查看透明紀錄
+          </button>
+        </div>
+        <div class="utility-right">
+          <button id="btnRefreshFeeds" class="sync-btn" title="立即重新同步 24 個台灣公開 RSS 新聞源">
+            <span id="syncSpinner" class="sync-icon">↻</span>
+            <span id="syncLabel">同步最新新聞</span>
+          </button>
+          <span class="sep">|</span>
+          <button id="btnThemeToggle" class="text-link" title="切換日間／夜間閱讀模式">夜間模式</button>
+          <span class="sep hide-sm">|</span>
+          <button id="btnTopCharter" class="text-link hide-sm">編輯憲章</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Brand & Search / Personalization Bar -->
+    <div class="container brand-bar">
+      <button id="btnBrandHome" class="brand-btn">
+        <span class="brand-mark">澄訊</span>
+        <span class="brand-text">
+          <span class="brand-title-row">
+            <span class="brand-en">CHENG NEWS</span>
+            <span class="brand-sub hide-sm">台灣公共利益新聞入口</span>
+          </span>
+          <span class="brand-tagline hide-sm">平實標題・跨媒體照妖鏡・獎勵實地查證記者</span>
+        </span>
+      </button>
+
+      <div class="header-actions">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="searchInput" type="search" placeholder="搜尋事件、議題、媒體或記者..." aria-label="搜尋新聞" />
+        </div>
+
+        <button id="btnFollowedFeed" class="pill-btn">
+          <span>追蹤記者</span>
+          <span id="followedCountBadge" class="count-badge tabular">0</span>
+        </button>
+
+        <button id="btnSavedWeekly" class="pill-btn">
+          <span>稍後讀</span>
+          <span id="savedCountBadge" class="count-badge tabular">0</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Primary Category & Special Section Navigation -->
+    <nav class="main-nav-wrap" aria-label="主導覽列">
+      <div class="container main-nav" id="mainNav"></div>
+    </nav>
+  </header>
+
+  <main id="appMain" class="container app-main">
+    <div class="loading-box">正在載入台灣多光譜公共新聞...</div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <span class="brand-mark small">澄訊</span>
+          <strong>CHENG NEWS</strong>
+        </div>
+        <p>以公共利益為核心的台灣新聞策展入口。透過透明規則濾除流量噪音、還原平實標題，並將曝光與閱讀流量導回實地查證的優質記者與專題媒體。</p>
+      </div>
+      <div class="footer-col">
+        <h3>公信力守則</h3>
+        <ul>
+          <li>記者評比嚴格隔離政治立場，僅計量新聞專業工法</li>
+          <li>不開放網軍式情緒按讚投票，所有分數與攔截皆可檢驗</li>
+          <li>尊重原創版權：深度閱讀一律提供原媒體直連導流</li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h3>系統狀態與資料來源</h3>
+        <p id="footerStatusText">正在讀取即時來源狀態...</p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Slide-over Detail Drawer (Event Detail / Journalist Profile) -->
+  <div id="overlayBackdrop" class="overlay-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="overlayPanel" class="overlay-panel">
+      <div class="overlay-header">
+        <button id="btnCloseOverlay" class="back-btn">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M19 12H5M12 19l-7-7 7-7"></path>
+          </svg>
+          <span>返回列表</span>
+        </button>
+        <span id="overlayHeaderMeta" class="overlay-meta"></span>
+      </div>
+      <div id="overlayContent" class="overlay-content"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
