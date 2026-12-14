@@ -222,13 +222,17 @@ export function createApp(customDb = null) {
     }
     return best;
   }
+  const SIMPLIFIED_TO_TRADITIONAL = { '区': '區', '达': '達', '湾': '灣', '县': '縣', '镇': '鎮', '乡': '鄉', '庄': '莊', '冈': '岡', '凤': '鳳', '龙': '龍', '桥': '橋', '滨': '濱', '汇': '匯', '园': '園', '场': '場', '庙': '廟', '岭': '嶺', '坜': '壢', '芦': '蘆', '洲': '洲', '岛': '島', '屿': '嶼', '港': '港', '盐': '鹽', '埔': '埔', '头': '頭', '东': '東', '西': '西', '门': '門', '车': '車', '马': '馬', '台': '台', '中': '中', '国': '國', '广': '廣', '庆': '慶', '丰': '豐', '万': '萬', '长': '長', '乐': '樂', '云': '雲', '丽': '麗', '宝': '寶', '华': '華', '兴': '興', '义': '義', '兰': '蘭', '罗': '羅', '苏': '蘇', '杨': '楊', '刘': '劉', '陈': '陳', '黄': '黃', '张': '張', '吴': '吳', '郑': '鄭', '谢': '謝', '韩': '韓', '叶': '葉', '余': '余', '吕': '呂', '吕': '呂', '萧': '蕭', '邓': '鄧', '冯': '馮', '于': '於', '董': '董', '蒋': '蔣', '蔡': '蔡', '贾': '賈', '魏': '魏', '薛': '薛', '闫': '閆', '潘': '潘', '杜': '杜', '戴': '戴', '夏': '夏', '钟': '鍾', '汪': '汪', '田': '田', '任': '任', '姜': '姜', '范': '范', '方': '方', '石': '石', '姚': '姚', '谭': '譚', '廖': '廖', '邹': '鄒', '熊': '熊', '金': '金', '陆': '陸', '郝': '郝', '孔': '孔', '白': '白', '崔': '崔', '康': '康', '毛': '毛', '邱': '邱', '秦': '秦', '江': '江', '史': '史', '顾': '顧', '侯': '侯', '邵': '邵', '孟': '孟', '龙': '龍', '万': '萬', '段': '段', '雷': '雷', '钱': '錢', '汤': '湯', '尹': '尹', '黎': '黎', '易': '易', '常': '常', '武': '武', '莫': '莫', '贺': '賀', '赖': '賴', '龚': '龔', '文': '文' };
+  function normalizePlace(name) {
+    return String(name || '').split('').map(ch => SIMPLIFIED_TO_TRADITIONAL[ch] || ch).join('');
+  }
   async function reversePlaceName(lat, lon) {
     try {
       const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=zh`, { signal: AbortSignal.timeout(8000) });
       if (r.ok) {
         const j = await r.json();
         const name = j.city || j.locality || j.principalSubdivision || '';
-        if (name) return String(name).replace(/(市|縣)$/, '');
+        if (name) return normalizePlace(String(name).replace(/(市|縣|市|县)$/, ''));
       }
     } catch { /* fall through */ }
     return nearestTwPlace(lat, lon) || '所在地';
@@ -300,7 +304,7 @@ export function createApp(customDb = null) {
           const j = await r.json();
           if (j.status === 'success' && Number.isFinite(j.lat) && Number.isFinite(j.lon)) {
             const w = await fetchWeatherFor(j.lat, j.lon);
-            if (w) return { ...w, place: String(j.city || j.regionName || nearestTwPlace(j.lat, j.lon) || '所在地').replace(/(市|縣)$/, ''), source: 'ip' };
+            if (w) return { ...w, place: normalizePlace(String(j.city || j.regionName || nearestTwPlace(j.lat, j.lon) || '所在地').replace(/(市|縣|市|县)$/, '')), source: 'ip' };
           }
         }
       }
