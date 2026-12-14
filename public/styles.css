@@ -1500,3 +1500,6 @@ html, body { overflow-x: clip; }
   .ticker-item { width: 92%; }
   .nav-tab { padding: 12px 8px; font-size: calc(14.5px * var(--font-scale, 1)); }
 }
+
+/* ---- Mobile fixes round 7 (2026-12-14): nav gutter width ---- */
+.main-nav { width: calc(100% - 36px); }
