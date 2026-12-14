@@ -1,5 +1,6 @@
 import express from 'express';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDb } from './db/database.js';
@@ -21,6 +22,35 @@ function safeJson(str, fallback) {
   }
 }
 
+function escapeHtmlAttr(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function whyItMatters(row) {
+  const text = `${row.calm_title} ${row.summary}`;
+  if (row.category === 'env') {
+    if (/颱風|豪雨|氣象|寒流|低溫|高溫|地震|停班|停課/.test(text)) return '影響近日天氣、交通與停班停課安排';
+    if (/交通|捷運|高鐵|台鐵|公車|道路|橋/.test(text)) return '牽動日常通勤與交通建設進度';
+    return '關係環境、民生與公共安全';
+  }
+  if (row.category === 'finance') {
+    if (/利率|央行|房貸|匯率|通膨|物價/.test(text)) return '可能影響房貸、物價與投資成本';
+    return '牽動產業、就業與消費成本';
+  }
+  if (row.category === 'politics') return '涉及法規、預算與公共權益，影響日常生活';
+  if (row.category === 'education') return '與學生、家長與校園政策直接有關';
+  if (row.category === 'sports') return '台灣選手與重要賽事的最新進展';
+  if (row.category === 'culture') return '藝文活動與流行文化的最新動向';
+  if (row.category === 'local') return '在地社區與人物的真實故事';
+  if (row.category === 'world') return '牽動區域局勢與台灣的對外關係';
+  if (row.category === 'tech') return '科技產業與生活應用的最新變化';
+  return '值得花三分鐘了解的公共議題';
+}
+
 function serializeArticle(row, journalistMap = new Map(), clusterCountMap = new Map()) {
   const j = row.journalist_id ? journalistMap.get(row.journalist_id) : null;
   const clusterCount = row.cluster_id ? (clusterCountMap.get(row.cluster_id) || 1) : 1;
@@ -37,6 +67,8 @@ function serializeArticle(row, journalistMap = new Map(), clusterCountMap = new 
     clickbaitTags: safeJson(row.clickbait_tags, []),
     summary: row.summary,
     url: row.url,
+    imageUrl: row.image_url || '',
+    whyItMatters: whyItMatters(row),
     publishedAt: row.published_at,
     fetchedAt: row.fetched_at,
     journalistId: row.journalist_id,
@@ -153,6 +185,7 @@ export function createApp(customDb = null) {
       onlyTopJournalists = '0',
       onlyFollowed = '0',
       q = '',
+      sort = 'quality',
       limit = '48'
     } = req.query;
 
@@ -165,7 +198,7 @@ export function createApp(customDb = null) {
       params.push(category);
     }
     if (onlyTopJournalists === '1') {
-      where.push('a.is_anonymous = 0 AND COALESCE(j.score, 0) >= 85');
+      where.push('a.is_anonymous = 0 AND COALESCE(j.score, 0) >= 80');
     }
     if (onlyFollowed === '1') {
       where.push('a.journalist_id IN (SELECT journalist_id FROM user_follows)');
@@ -179,17 +212,25 @@ export function createApp(customDb = null) {
     const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 
     // Ranking: Quality + Journalist Exposure Boost + Multi-outlet Event Cluster Bonus + Recency
+    const orderClause = sort === 'time'
+      ? 'ORDER BY a.published_at DESC, rank_score DESC'
+      : 'ORDER BY rank_score DESC, a.published_at DESC';
     const rows = db.prepare(`
       SELECT a.*,
         (a.overall_quality_score
           + COALESCE(j.boost_pct, 0) * 0.45
           + CASE WHEN a.is_anonymous = 0 THEN 6 ELSE -5 END
           + CASE WHEN a.cluster_id IS NOT NULL THEN 8 ELSE 0 END
+          + CASE
+              WHEN (julianday('now') - julianday(a.published_at)) * 24 <= 6 THEN 10
+              WHEN (julianday('now') - julianday(a.published_at)) * 24 <= 24 THEN 5
+              ELSE 0
+            END
         ) AS rank_score
       FROM articles a
       LEFT JOIN journalists j ON a.journalist_id = j.id
       ${whereClause}
-      ORDER BY rank_score DESC, a.published_at DESC
+      ${orderClause}
       LIMIT ?
     `).all(...params, maxLimit);
 
@@ -233,9 +274,19 @@ export function createApp(customDb = null) {
     const onlySaved = req.query.onlySaved === '1';
     const sql = onlySaved
       ? `SELECT a.* FROM articles a INNER JOIN user_bookmarks b ON a.id = b.article_id ORDER BY a.weekly_ai_score DESC, a.published_at DESC LIMIT 30`
-      : `SELECT * FROM articles WHERE is_weekly_feature = 1 ORDER BY weekly_ai_score DESC, published_at DESC LIMIT 16`;
+      : `SELECT * FROM articles WHERE is_weekly_feature = 1 ORDER BY weekly_ai_score DESC, published_at DESC LIMIT 48`;
 
-    const rows = db.prepare(sql).all();
+    let rows = db.prepare(sql).all();
+    if (!onlySaved) {
+      // Cap per-outlet presence so one source cannot flood the weekly selection
+      const perOutlet = new Map();
+      rows = rows.filter(r => {
+        const count = perOutlet.get(r.outlet) || 0;
+        if (count >= 4) return false;
+        perOutlet.set(r.outlet, count + 1);
+        return true;
+      }).slice(0, 16);
+    }
     const journalists = db.prepare('SELECT * FROM journalists').all();
     const jMap = new Map(journalists.map(j => [j.id, j]));
     const clusters = db.prepare('SELECT id, outlet_count FROM event_clusters').all();
@@ -528,6 +579,75 @@ export function createApp(customDb = null) {
     } finally {
       isIngesting = false;
     }
+  });
+
+  // Shareable article page with Open Graph meta (LINE / Facebook previews),
+  // then hands human visitors over to the SPA article view.
+  app.get('/a/:id', (req, res) => {
+    const row = db.prepare('SELECT * FROM articles WHERE id = ?').get(req.params.id);
+    const proto = req.headers['x-forwarded-proto']?.split(',')[0] || req.protocol || 'https';
+    const host = req.headers['x-forwarded-host'] || req.headers.host || 'cheng-news.onrender.com';
+    const base = `${proto}://${host}`;
+
+    let html;
+    try {
+      html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+    } catch {
+      return res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+    }
+
+    if (!row) {
+      return res.status(404).send(html);
+    }
+
+    const ogTitle = `${row.calm_title}｜澄訊 CHENG NEWS`;
+    const ogDesc = String(row.summary || '').slice(0, 140);
+    const ogImage = row.image_url && /^https?:\/\//i.test(row.image_url)
+      ? row.image_url
+      : `${base}/og-default.png`;
+    const ogUrl = `${base}/a/${row.id}`;
+
+    const metaTags = [
+      `<meta property="og:type" content="article" />`,
+      `<meta property="og:site_name" content="澄訊 CHENG NEWS" />`,
+      `<meta property="og:title" content="${escapeHtmlAttr(ogTitle)}" />`,
+      `<meta property="og:description" content="${escapeHtmlAttr(ogDesc)}" />`,
+      `<meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />`,
+      `<meta property="og:url" content="${escapeHtmlAttr(ogUrl)}" />`,
+      `<meta name="twitter:card" content="summary_large_image" />`,
+      `<meta name="twitter:title" content="${escapeHtmlAttr(ogTitle)}" />`,
+      `<meta name="twitter:description" content="${escapeHtmlAttr(ogDesc)}" />`,
+      `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />`,
+      `<link rel="canonical" href="${escapeHtmlAttr(ogUrl)}" />`,
+      `<script>location.replace('/#/article/${row.id}');</script>`
+    ].join('\n    ');
+
+    html = html
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(ogTitle)}</title>`)
+      .replace(/<meta name="description"[^>]*>/i, `<meta name="description" content="${escapeHtmlAttr(ogDesc)}" />\n    ${metaTags}`);
+
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(html);
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const proto = req.headers['x-forwarded-proto']?.split(',')[0] || req.protocol || 'https';
+    const host = req.headers['x-forwarded-host'] || req.headers.host || 'cheng-news.onrender.com';
+    const base = `${proto}://${host}`;
+    const rows = db.prepare('SELECT id, published_at FROM articles ORDER BY published_at DESC LIMIT 300').all();
+    const urls = [
+      `<url><loc>${base}/</loc><changefreq>hourly</changefreq><priority>1.0</priority></url>`,
+      ...rows.map(r => `<url><loc>${base}/a/${r.id}</loc><lastmod>${String(r.published_at).slice(0, 10)}</lastmod><changefreq>daily</changefreq><priority>0.7</priority></url>`)
+    ];
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`);
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    const proto = req.headers['x-forwarded-proto']?.split(',')[0] || req.protocol || 'https';
+    const host = req.headers['x-forwarded-host'] || req.headers.host || 'cheng-news.onrender.com';
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send(`User-agent: *\nAllow: /\nSitemap: ${proto}://${host}/sitemap.xml\n`);
   });
 
   // SPA fallback
