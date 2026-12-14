@@ -203,62 +203,116 @@ export function createApp(customDb = null) {
 
   // Main News Feed (weighted by public value, quality, journalist boost, and recency)
   // ---- 民生服務條：天氣（Open-Meteo）＋警報／交通／公共公告彙整 ----
-  const WEATHER_CITIES = [
-    { city: '台北', lat: 25.033, lon: 121.565 },
-    { city: '台中', lat: 24.137, lon: 120.686 },
-    { city: '高雄', lat: 22.627, lon: 120.301 }
-  ];
   const WMO_TEXT = { 0: '晴', 1: '晴時多雲', 2: '多雲', 3: '陰', 45: '霧', 48: '霧', 51: '毛毛雨', 53: '毛毛雨', 55: '毛毛雨', 61: '小雨', 63: '雨', 65: '大雨', 66: '凍雨', 67: '凍雨', 71: '雪', 73: '雪', 75: '雪', 80: '陣雨', 81: '陣雨', 82: '強陣雨', 95: '雷雨', 96: '雷雨', 99: '雷雨' };
-  let weatherCache = { at: 0, data: [] };
-  async function fetchWeather() {
-    if (Date.now() - weatherCache.at < 30 * 60 * 1000 && weatherCache.data.length) return weatherCache.data;
-    const out = [];
-    for (const c of WEATHER_CITIES) {
-      let got = null;
-      for (let attempt = 0; attempt < 2 && !got; attempt++) {
-        try {
-          const url = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,weather_code&hourly=precipitation_probability&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FTaipei&forecast_days=1`;
-          const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
-          if (!r.ok) continue;
-          const j = await r.json();
-          const hourIdx = Math.min(23, new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' })).getHours());
-          const nextHours = (j.hourly?.precipitation_probability || []).slice(hourIdx, hourIdx + 6).filter(v => v != null);
-          got = {
-            city: c.city,
-            temp: Math.round(j.current?.temperature_2m ?? 0),
-            text: WMO_TEXT[j.current?.weather_code] || '—',
-            hi: Math.round(j.daily?.temperature_2m_max?.[0] ?? 0),
-            lo: Math.round(j.daily?.temperature_2m_min?.[0] ?? 0),
-            precipProb: nextHours.length ? Math.max(...nextHours) : null
-          };
-        } catch { /* retry */ }
-      }
-      if (!got) {
-        // Fallback: wttr.in
-        try {
-          const names = { '台北': 'Taipei', '台中': 'Taichung', '高雄': 'Kaohsiung' };
-          const r = await fetch(`https://wttr.in/${names[c.city]}?format=j1`, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'curl/8.0' } });
-          if (r.ok) {
-            const j = await r.json();
-            const cur = j.current_condition?.[0] || {};
-            const day = j.weather?.[0] || {};
-            const desc = String(cur.weatherDesc?.[0]?.value || '');
-            const text = /thunder/i.test(desc) ? '雷雨' : /rain|drizzle|shower/i.test(desc) ? '雨' : /cloud|overcast/i.test(desc) ? '多雲' : /sun|clear/i.test(desc) ? '晴' : '—';
-            got = {
-              city: c.city,
-              temp: Number(cur.temp_C ?? 0),
-              text,
-              hi: Number(day.maxtempC ?? 0),
-              lo: Number(day.mintempC ?? 0),
-              precipProb: Number(day.hourly?.[4]?.chanceofrain ?? NaN) || null
-            };
-          }
-        } catch { /* keep partial */ }
-      }
-      if (got) out.push(got);
+  const TW_PLACES = [
+    ['台北', 25.033, 121.565], ['新北', 25.012, 121.465], ['基隆', 25.128, 121.742],
+    ['桃園', 24.993, 121.301], ['新竹', 24.804, 120.971], ['苗栗', 24.560, 120.822],
+    ['台中', 24.137, 120.686], ['彰化', 24.051, 120.516], ['南投', 23.915, 120.686],
+    ['雲林', 23.709, 120.431], ['嘉義', 23.480, 120.449], ['台南', 22.999, 120.227],
+    ['高雄', 22.627, 120.301], ['屏東', 22.673, 120.487], ['宜蘭', 24.702, 121.738],
+    ['花蓮', 23.976, 121.604], ['台東', 22.755, 121.144], ['澎湖', 23.571, 119.579],
+    ['金門', 24.437, 118.318], ['連江', 26.160, 119.949]
+  ];
+  function nearestTwPlace(lat, lon) {
+    let best = null;
+    let bestD = Infinity;
+    for (const [name, la, lo] of TW_PLACES) {
+      const d = (la - lat) ** 2 + (lo - lon) ** 2;
+      if (d < bestD) { bestD = d; best = name; }
     }
-    if (out.length) weatherCache = { at: Date.now(), data: out };
-    return out.length ? out : weatherCache.data;
+    return best;
+  }
+  async function reversePlaceName(lat, lon) {
+    try {
+      const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=zh`, { signal: AbortSignal.timeout(8000) });
+      if (r.ok) {
+        const j = await r.json();
+        const name = j.city || j.locality || j.principalSubdivision || '';
+        if (name) return String(name).replace(/(市|縣)$/, '');
+      }
+    } catch { /* fall through */ }
+    return nearestTwPlace(lat, lon) || '所在地';
+  }
+  const weatherCacheByKey = new Map();
+  async function fetchWeatherFor(lat, lon) {
+    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const hit = weatherCacheByKey.get(key);
+    if (hit && Date.now() - hit.at < 20 * 60 * 1000) return hit.data;
+    let got = null;
+    for (let attempt = 0; attempt < 2 && !got; attempt++) {
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m&hourly=precipitation_probability&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=1`;
+        const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+        if (!r.ok) continue;
+        const j = await r.json();
+        const hourIdx = Math.min(23, new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' })).getHours());
+        const nextHours = (j.hourly?.precipitation_probability || []).slice(hourIdx, hourIdx + 6).filter(v => v != null);
+        const dailyProb = j.daily?.precipitation_probability_max?.[0];
+        got = {
+          temp: Math.round(j.current?.temperature_2m ?? 0),
+          text: WMO_TEXT[j.current?.weather_code] || '—',
+          hi: Math.round(j.daily?.temperature_2m_max?.[0] ?? 0),
+          lo: Math.round(j.daily?.temperature_2m_min?.[0] ?? 0),
+          precipProb: nextHours.length ? Math.max(...nextHours) : (dailyProb != null ? Math.round(dailyProb) : null),
+          humidity: j.current?.relative_humidity_2m != null ? Math.round(j.current.relative_humidity_2m) : null,
+          wind: j.current?.wind_speed_10m != null ? Math.round(j.current.wind_speed_10m) : null
+        };
+      } catch { /* retry */ }
+    }
+    if (!got) {
+      try {
+        const r = await fetch(`https://wttr.in/${lat},${lon}?format=j1`, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'curl/8.0' } });
+        if (r.ok) {
+          const j = await r.json();
+          const cur = j.current_condition?.[0] || {};
+          const day = j.weather?.[0] || {};
+          const desc = String(cur.weatherDesc?.[0]?.value || '');
+          const text = /thunder/i.test(desc) ? '雷雨' : /rain|drizzle|shower/i.test(desc) ? '雨' : /cloud|overcast/i.test(desc) ? '多雲' : /sun|clear/i.test(desc) ? '晴' : '—';
+          got = {
+            temp: Number(cur.temp_C ?? 0),
+            text,
+            hi: Number(day.maxtempC ?? 0),
+            lo: Number(day.mintempC ?? 0),
+            precipProb: Number(day.hourly?.[4]?.chanceofrain ?? NaN) || null,
+            humidity: Number(cur.humidity ?? NaN) || null,
+            wind: Number(cur.windspeedKmph ?? NaN) || null
+          };
+        }
+      } catch { /* keep null */ }
+    }
+    if (got) weatherCacheByKey.set(key, { at: Date.now(), data: got });
+    return got;
+  }
+  async function resolveWeather(req) {
+    const qLat = parseFloat(req.query?.lat);
+    const qLon = parseFloat(req.query?.lon);
+    if (Number.isFinite(qLat) && Number.isFinite(qLon) && Math.abs(qLat) <= 90 && Math.abs(qLon) <= 180) {
+      const [w, place] = await Promise.all([fetchWeatherFor(qLat, qLon), reversePlaceName(qLat, qLon)]);
+      if (w) return { ...w, place, source: 'gps' };
+    }
+    // IP-based fallback
+    try {
+      const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      const ip = fwd || req.ip || '';
+      if (ip && !/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1|::ffff:127\.)/.test(ip)) {
+        const r = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,lat,lon,city,regionName&lang=zh-CN`, { signal: AbortSignal.timeout(8000) });
+        if (r.ok) {
+          const j = await r.json();
+          if (j.status === 'success' && Number.isFinite(j.lat) && Number.isFinite(j.lon)) {
+            const w = await fetchWeatherFor(j.lat, j.lon);
+            if (w) return { ...w, place: String(j.city || j.regionName || nearestTwPlace(j.lat, j.lon) || '所在地').replace(/(市|縣)$/, ''), source: 'ip' };
+          }
+        }
+      }
+    } catch { /* fall through */ }
+    const w = await fetchWeatherFor(25.033, 121.565);
+    return w ? { ...w, place: '台北', source: 'default' } : null;
+  }
+  function weatherLineOf(w) {
+    if (!w) return '天氣資料暫時無法取得';
+    const parts = [`${w.place} ${w.text} ${w.temp}°C`, `今日 ${w.lo}–${w.hi}°C`];
+    if (w.precipProb != null) parts.push(`降雨機率 ${w.precipProb}%`);
+    return parts.join('・');
   }
 
   const SERVICE_GROUPS = [
@@ -267,8 +321,8 @@ export function createApp(customDb = null) {
     { key: 'notice', label: '公共公告', titleOnly: true, re: /停水|停電|公告|服務調整|營運調整|暫停服務|維護作業|檢修|停班|停課|施工公告/ }
   ];
 
-  app.get('/api/servicebar', async (_req, res) => {
-    const weather = await fetchWeather();
+  app.get('/api/servicebar', async (req, res) => {
+    const weather = await resolveWeather(req);
     const rows = db.prepare(`SELECT id, calm_title, summary, outlet, published_at FROM articles WHERE published_at >= datetime('now', '-36 hours') ORDER BY published_at DESC LIMIT 300`).all();
     const groups = {};
     const used = new Set();
@@ -288,12 +342,12 @@ export function createApp(customDb = null) {
   function taipeiNow() {
     return new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
   }
-  app.get('/api/morning', async (_req, res) => {
+  app.get('/api/morning', async (req, res) => {
     const now = taipeiNow();
     const hour = now.getHours();
     const greeting = hour < 11 ? '早安' : hour < 17 ? '午安' : '晚安';
     const dateLabel = `${now.getMonth() + 1} 月 ${now.getDate()} 日`;
-    const weather = await fetchWeather();
+    const weather = await resolveWeather(req);
     const topRows = db.prepare(`SELECT a.*, c.outlet_count AS cluster_outlet_count FROM articles a LEFT JOIN event_clusters c ON c.id = a.cluster_id WHERE a.published_at >= datetime('now', '-24 hours') ORDER BY a.overall_quality_score DESC, a.published_at DESC LIMIT 60`).all();
     const seenClusters = new Set();
     const top = [];
@@ -316,7 +370,7 @@ export function createApp(customDb = null) {
     }
     const yesterday = db.prepare(`SELECT c.canonical_title, c.outlet_count, c.spectrum_count, (SELECT a.id FROM articles a WHERE a.cluster_id = c.id ORDER BY a.overall_quality_score DESC LIMIT 1) AS rep_id FROM event_clusters c WHERE c.outlet_count >= 3 AND EXISTS (SELECT 1 FROM articles a2 WHERE a2.cluster_id = c.id AND a2.published_at BETWEEN datetime('now', '-48 hours') AND datetime('now', '-10 hours')) ORDER BY c.outlet_count DESC, c.spectrum_count DESC LIMIT 3`).all()
       .map(r => ({ id: r.rep_id, title: r.canonical_title, outletCount: r.outlet_count, spectrumCount: r.spectrum_count }));
-    const weatherLine = weather.map(w => `${w.city} ${w.text} ${w.lo}–${w.hi}°C`).join('・');
+    const weatherLine = weatherLineOf(weather);
     const shareText = `【${greeting}澄訊】${dateLabel}\n天氣：${weatherLine}\n今日必讀：\n${top.map((t, i) => `${i + 1}. ${t.title}（${t.outlet}）`).join('\n')}\n— 澄訊 CHENG NEWS 冷靜看新聞 https://cheng-news.onrender.com`;
     res.json({ greeting, dateLabel, weather, weatherLine, top, yesterday, shareText });
   });
