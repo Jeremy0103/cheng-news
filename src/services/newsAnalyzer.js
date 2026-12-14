@@ -5,7 +5,7 @@ import { BEAT_WEIGHTS } from '../config/categories.js';
  * 澄訊 CHENG NEWS — 台灣新聞媒體識讀語意分析引擎
  * 負責：
  * 1. 低公共價值噪音過濾（行車記錄器、八卦、抖音快文化、抄社群無查證、社底尋仇、業配）
- * 2. 10 大分類智慧歸類（含教育、體育、藝文流行、在地暖心故事）
+ * 2. 11 大分類智慧歸類（含教育、體育、藝文流行、地方與人文、社會）
  * 3. 具名記者識別 vs. 匿名流量中心（生活中心／網搜小組／綜合報導）分離
  * 4. 釣魚標題偵測與 NHK 式平實標題還原
  * 5. 五維度專業工法評分、X 光標註與每週優質專題評選
@@ -178,7 +178,7 @@ export function evaluateNoiseFilter(title = '', summary = '', source = {}) {
 }
 
 /**
- * 2. 10 大分類智慧歸類（特別強化教育、體育、藝文流行、在地暖心故事）
+ * 2. 11 大分類智慧歸類（特別強化教育、體育、藝文流行、地方與人文、社會）
  */
 export function classifyCategory(title = '', summary = '', categories = [], defaultCategory = 'env', sourceId = '') {
   const text = `${title} ${summary} ${categories.join(' ')}`;
@@ -191,10 +191,15 @@ export function classifyCategory(title = '', summary = '', categories = [], defa
   if (sourceId === 'cna-world') return 'world';
   if (sourceId === 'cna-tech' || sourceId === 'technews') return 'tech';
 
-  // Prevent accidents, fires, or crime reports from landing in 「在地暖心故事」
-  const isIncidentOrDisaster = /大火|火警|火災|死亡|遺體|墜樓|車禍|撞死|竊盜|詐欺|詐騙集團|通緝|起訴|收押|羈押|檢調|搜索|喝花酒|槍擊|毒品/.test(text);
+  // Accidents, crime, disputes and public-safety incidents belong to 「社會」,
+  // never to 「地方與人文」.
+  const isIncidentOrDisaster = /大火|火警|火災|死亡|遺體|墜樓|車禍|撞死|自撞|翻覆|竊盜|偷竊|偷拍|詐欺|詐騙|吸金|通緝|起訴|收押|羈押|聲押|檢調|搜索|喝花酒|槍擊|毒品|拒檢|電擊|辣椒水|糾紛|休診|倒閉|捲款|人間蒸發|尋仇|鬥毆|砍傷|刺傷|命案|刑案|竊案|破獲|逮捕|落網|判刑|緩刑|易科罰金|酒駕|肇逃|失火|爆炸案|氣爆|溺斃|墜谷|失聯|搜救|傷亡|送醫不治|OHCA/.test(text);
 
   const rules = [
+    {
+      id: 'society',
+      words: ['警方', '警局', '警察', '派出所', '檢方', '地檢署', '法院', '判決', '起訴', '羈押', '聲押', '收押', '通緝', '逮捕', '落網', '破獲', '竊盜', '偷拍', '詐騙', '吸金', '車禍', '自撞', '翻覆', '酒駕', '肇逃', '火警', '火災', '命案', '糾紛', '消費糾紛', '休診', '倒閉', '捲款', '拒檢', '電擊', '鬥毆', '尋仇', '傷亡', '搜救', '消防局', '救護車', '送醫', '毒品', '槍擊', '遺體', '墜樓']
+    },
     {
       id: 'education',
       words: ['108課綱', '課綱', '教改', '大學', '高中', '國中', '國小', '偏鄉小校', '學生', '師資', '教育部', '校園', '學習', '學測', '會考', '技職', '特教', '幼兒園', '老師', '教授', '心理輔導', '閱讀習慣']
@@ -233,7 +238,7 @@ export function classifyCategory(title = '', summary = '', categories = [], defa
     }
   ];
 
-  let bestCat = (defaultCategory === 'local' && isIncidentOrDisaster) ? 'env' : defaultCategory;
+  let bestCat = (defaultCategory === 'local' && isIncidentOrDisaster) ? 'society' : defaultCategory;
   let bestScore = 0;
 
   for (const r of rules) {
@@ -251,7 +256,13 @@ export function classifyCategory(title = '', summary = '', categories = [], defa
 
   // Require at least score >= 2 to override source's curated default category
   const chosen = bestScore >= 2 ? bestCat : bestCat;
-  if (chosen === 'local' && isIncidentOrDisaster) return 'env';
+  if (chosen === 'local' && isIncidentOrDisaster) return 'society';
+  if (isIncidentOrDisaster && chosen !== 'politics') {
+    // Strong incident signals in the title go to 社會 even if another rule scored higher,
+    // unless the story is clearly a policy/politics piece.
+    const titleIncident = /偷拍|吸金|詐騙|車禍|自撞|翻覆|命案|火警|槍擊|拒檢|電擊|聲押|羈押|通緝|竊盜|酒駕|肇逃|鬥毆|休診|捲款/.test(title);
+    if (titleIncident) return 'society';
+  }
 
   // High-precision title overrides for common misplacements
   const strongSportsInTitle = /羽球|棒球|中職|MLB|NBA|網球|桌球|奧運|亞運|世界盃|經典賽|全壘打|職籃|TPBL|PLG|奪金|金牌|封后|球后|賽事|聯賽|季後賽/.test(title);
