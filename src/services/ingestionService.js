@@ -502,7 +502,11 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
   // Phase 3: write
   db.exec('BEGIN');
   try {
+    const deleteArticleByUrl = db.prepare('DELETE FROM articles WHERE url = ?');
     for (const { analyzed, item, source } of analyzedNoise) {
+      // An item newly classified as noise must leave the published feed even
+      // if an earlier ingestion had already published it.
+      deleteArticleByUrl.run(item.link);
       const noiseId = 'noi_' + crypto.createHash('md5').update(item.link).digest('hex').slice(0, 12);
       upsertNoise.run(
         noiseId,
