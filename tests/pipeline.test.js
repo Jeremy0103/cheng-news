@@ -89,6 +89,56 @@ test('Category classifier routes education, sports, culture, and local warm stor
   assert.equal(classifyCategory('新北中和鐵皮屋大火尋獲遺體', '消防人員現場搜救', [], 'local'), 'society');
 });
 
+test('Category classifier regression: 2026-12-14 misplacement audit cases', () => {
+  const cases = [
+    ['獨／台中平價義大利麵「養機場」一中店1月停業！網友：青春的回憶', 'local'],
+    ['教召改1年14天挨批評擾民 民進黨團呼籲國防部完善補償機制', 'politics'],
+    ['高鐵椅背「長出小蘑菇」！韓國旅客問用途 官方揭密了', 'env'],
+    ['台灣賓士「改款新7人座休旅」暖身登台！接單資訊搶先曝光', 'finance'],
+    ['霹靂舞世錦賽巔峰對決 舞林高手施展舞技', 'sports'],
+    ['「Mazda 5經典MPV」傳復活回歸！共享CX-5最新油電動力', 'finance'],
+    ['動物咖啡廳商機大 日首度啟動全國調查', 'culture'],
+    ['首爾梨泰院都更區 數百流浪貓陷生存危機', 'culture'],
+    ['美股啟動每週五天 每天23小時全天交易', 'finance'],
+    ['駐奧大使劉玄詠邀維也納銅管樂團訪台 詮釋寶島意象', 'culture'],
+    ['新北青山國中小樂團赴新加坡演出 台星民謠交織驚豔全場', 'culture'],
+    ['顧立雄籲民眾：屋頂別裝設不合法的衛星系統基準站', 'politics'],
+    ['南韓掀多巴胺購物熱潮 下單不用花錢', 'culture'],
+    ['中市橋梁養護7連霸獲「金路獎」六都第一 公共工程6案獲金質獎創歷年最佳紀錄', 'local'],
+    ['世紀民生奪國防部2.47億元無人機標案', 'politics'],
+    ['泰晤士報：英國考慮看齊歐盟，大幅提高中國汽車進口關稅', 'finance'],
+    ['中國北斗基準站全台已設47處 顧立雄：國防部密切掌握', 'politics'],
+    ['華爾街日報》中國審查部門整治富豪戀等「低俗」微短劇套路', 'culture'],
+    ['颱風延期半年 紙風車368藝術工程重返花蓮連演3天', 'culture'],
+    ['兩手腕動刀雙膝換關節 91歲嬤硬舉50公斤挑戰自我', 'culture'],
+    ['議員質疑台中私校霸凌成案率增 市府：一致標準督導', 'education'],
+    ['旗山里長當選人遭圍毆，嫌犯1至5萬交保：司法如何接住熟人社會的恐懼？', 'society'],
+    ['住台北教召竟抽中「金馬獎」！他崩潰喊「要怎麼去」 退將曝背後作戰考量', 'politics'],
+    ['專訪／雷同沈玉琳！資深製作人急性白血病狂燒200萬 妹捐骨髓幫續命', 'culture'],
+    ['台北移民節 移民署「十八骰仔」懷舊童玩寓教於樂', 'local'],
+    ['海巡攔截「中國直送」非法禽流感疫苗 4萬毫升可供12.5萬隻家禽施打', 'society'],
+    ['塞爾維亞炸藥工廠爆炸 已14死逾千傷、6千人被迫撤離', 'world'],
+    ['育秀AI論文決賽 Reddy Ibrachim等3人團隊特優', 'education'],
+    ['116年勞教經費提高至9900萬元 張善政：保障勞權', 'politics'],
+    ['WMO示警全球70年來最強聖嬰 估持續至明年3月機率近100%', 'env'],
+    ['防詐不死背公式 台師大推桌遊見人性弱點破解詐騙', 'education'],
+    ['賴總統出席四語共響文化美食音樂祭 持續打造開放包容社會', 'culture'],
+    ['基隆辦全國語文競賽 入口設計引討論增氣球標語優化', 'education'],
+    ['屏東聖誕節泡泡秀噴到狂流淚 縣府籲民眾避免接觸眼睛', 'local'],
+    ['Google發表新圖像模型 可一鍵去背精準修圖', 'tech'],
+    ['颱風樺加沙逼近 台灣東部豪雨特報 停班停課資訊一次看', 'env'],
+    ['桃園機場航班大亂 旅客苦等4小時', 'env']
+  ];
+  for (const [title, expected] of cases) {
+    assert.equal(classifyCategory(title, '', [], 'env', ''), expected, title);
+  }
+  // Idol dating gossip and promos are noise, not world/culture news
+  assert.equal(evaluateNoiseFilter('爆約會「大11歲日男星」！21歲乃木坂46成員急道歉：將暫停工作', '').isNoise, true);
+  assert.equal(evaluateNoiseFilter('男友生日當天缺席粉絲活動！人氣女團成員爆熱戀大10歲男星 下場曝光', '').isNoise, true);
+  assert.equal(evaluateNoiseFilter('「最正美女老師」被爆腳踏兩條船 莊敬高職：楊師教學認真', '').isNoise, true);
+  assert.equal(evaluateNoiseFilter('連鎖咖啡買1送1！星冰樂免費多一杯 熱飲下殺5折', '').isNoise, true);
+});
+
 test('De-clickbaiter strips sensational prefixes/emotion words and tags techniques', () => {
   const res = desensationalizeTitle('快訊／全網氣炸！綠委痛批掏空國庫、藍委反嗆戰翻');
   assert.equal(res.wasClickbait, true);
@@ -376,8 +426,9 @@ test('Batch2 APIs: servicebar, morning digest, event follows, push subscribe', a
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    const sb = await (await fetch(`${base}/api/servicebar`)).json();
-    assert.ok(Array.isArray(sb.weather));
+    const sb = await (await fetch(`${base}/api/servicebar?lat=24.137&lon=120.686`)).json();
+    assert.ok(sb.weather && typeof sb.weather.place === 'string' && sb.weather.place.length > 0);
+    assert.equal(sb.weather.source, 'gps');
     assert.ok(sb.groups.traffic.some(i => i.id === 'art_t2'));
     assert.ok(sb.groups.notice.some(i => i.id === 'art_t1'));
 
