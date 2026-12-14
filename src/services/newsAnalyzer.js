@@ -92,7 +92,8 @@ const EMOTION_CLICKBAIT_WORDS = [
   '慘了', '完蛋了', '沒救了', '哭了', '淚崩', '洋蔥慎入', '打趴', '打臉', '神逆轉',
   '太不科學', '血汗真相', '大暴走', '出大招', '大洗牌', '開火', '吵翻天', '超扯',
   '傻眼', '震驚', '轟動', '嚇壞', '驚爆', '踢爆', '重磅', '核彈級', '史上最慘',
-  '網嗨翻', '網看傻', '全場僵掉', '盤子', '掏空'
+  '網嗨翻', '網看傻', '全場僵掉', '盤子', '掏空', '轟', '嗆', '遭爆', '釣出',
+  '翻舊帳', '槓上', '怒', '狂', '炸鍋', '酸爆'
 ];
 
 const VAGUE_SOURCE_WORDS = [
@@ -344,8 +345,13 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
   }
 
   // Detect fake consensus
-  if (/全網|網看傻|網氣炸|網怒|網推爆|網驚|外媒驚呆|日網|韓網/.test(originalTitle)) {
+  if (/全網|網看傻|網氣炸|網怒|網推爆|網驚|網酸|網友問|網友熱議|網友炸鍋|外媒驚呆|日網|韓網/.test(originalTitle)) {
     tags.push('以少數網友充當民意');
+  }
+
+  // Exclamation-driven sensationalism (when other techniques are present)
+  if (/[！!]/.test(originalTitle) && tags.length > 0) {
+    tags.push('驚嘆號煽動');
   }
 
   // Calm replacement rules for sensational phrasing
@@ -354,8 +360,8 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
       .replace(/[！!]+/g, '：')
       .replace(/全網(氣炸|暴動|看傻|崩潰|怒喊|怒轟|炸鍋|慌了|瘋傳)/g, '引發社群討論')
       .replace(/(炸鍋|暴動)/g, '熱議')
-      .replace(/網(怒喊|怒轟|看傻|驚呼|嗨翻|酸爆|笑翻)[：: ]*/g, '部分網友討論')
-      .replace(/(痛批|怒嗆|狂酸|狠酸|反嗆|開砲)/g, '批評')
+      .replace(/網(怒喊|怒轟|看傻|驚呼|嗨翻|酸爆|笑翻|酸)[：: ]*/g, '部分網友討論')
+      .replace(/(痛批|怒嗆|狂酸|狠酸|反嗆|開砲|轟|嗆)/g, '批評')
       .replace(/(戰翻|吵翻天|大暴走|引爆口水戰)/g, '出現分歧討論')
       .replace(/(嚇傻|驚呆|嚇壞|震驚|看傻)/g, '引發關注')
       .replace(/(慘了|完蛋了|沒救了|崩潰)/g, '面臨挑戰')
