@@ -29,7 +29,9 @@ const NOISE_RULES = [
       '爆乳', '露奶', '深溝', '辣照', '比基尼', '走光', '性感寫真', '火辣身材',
       '啦啦隊女神', '啦啦隊性感', '啦啦隊辣跳', '女星崩壞', '男星偷吃', '豪門婚',
       '床照', '約砲', '包養', '私密照', '素顏曝光', '機場穿搭', '激吻', '姐弟戀',
-      '舊愛', '前夫開撕', '前妻怒控', '狗仔直擊', '被拍到進出'
+      '舊愛', '前夫開撕', '前妻怒控', '狗仔直擊', '被拍到進出',
+      '自嘲沒戲拍', '沒戲拍', '我演她媽', '空運保時捷', '保時捷戰車', '飆富士賽道',
+      '曬恩愛', '放閃', '同框放閃', '豪宅曝光', '名車曝光', '身價曝光', '片酬曝光'
     ],
     threshold: 1
   },
@@ -130,6 +132,15 @@ export function cleanSummaryText(text = '') {
  * 1. 判斷是否屬於應過濾的低公共價值噪音
  */
 export function evaluateNoiseFilter(title = '', summary = '', source = {}) {
+  // Live-stream placeholders are not articles
+  if (/【LIVE】|24小時直播|直播中｜|LIVE直播/i.test(title)) {
+    return {
+      isNoise: true,
+      reasonCategory: '直播串流（非新聞報導）',
+      reasonDetail: '標題為直播串流入口，非具查證內容的新聞報導，依編輯憲章排除。',
+      detectedKeywords: ['LIVE']
+    };
+  }
   const combined = `${title} ${summary}`;
   const hasPrimary = PRIMARY_INVESTIGATION_SIGNALS.some(s => combined.includes(s));
   const hasPolicy = POLICY_SUBSTANCE_SIGNALS.some(s => combined.includes(s));

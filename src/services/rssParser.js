@@ -165,8 +165,13 @@ export function parseDateSafe(rawDate) {
   return new Date().toISOString();
 }
 
-export function parseFeedXml(xmlText = '') {
+export function parseFeedXml(xmlText = '', source = {}) {
   if (!xmlText || typeof xmlText !== 'string') return [];
+
+  // Google News sitemap format (<urlset> with <news:title>)
+  if (/<urlset[\s>]/i.test(xmlText)) {
+    return parseNewsSitemap(xmlText);
+  }
 
   const blocks = xmlText.match(/<(item|entry)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi) || [];
   const items = [];
@@ -203,10 +208,19 @@ export function parseFeedXml(xmlText = '') {
 
     const categories = extractAllTags(block, 'category');
 
+    let title = rawTitle;
+    let cleanSummary = summary;
+    if (source.googleNews) {
+      // Google News titles carry " - 媒體名" (sometimes " - 分類 - 媒體名") suffixes
+      title = title.replace(/\s*-\s*[^-]{2,14}$/, '').replace(/\s*-\s*[^-]{2,14}$/, '').trim() || rawTitle;
+      if (cleanSummary.startsWith(rawTitle.slice(0, 20))) cleanSummary = '';
+      if (cleanSummary.length < 30) cleanSummary = '';
+    }
+
     items.push({
-      title: rawTitle,
+      title,
       link,
-      summary,
+      summary: cleanSummary,
       publishedAt,
       author,
       categories,
@@ -214,6 +228,32 @@ export function parseFeedXml(xmlText = '') {
     });
   }
 
+  return items;
+}
+
+/**
+ * Parse a Google News sitemap (<urlset> with <news:title> / <news:publication_date>)
+ */
+export function parseNewsSitemap(xmlText = '') {
+  const blocks = xmlText.match(/<url(?:\s[^>]*)?>[\s\S]*?<\/url>/gi) || [];
+  const items = [];
+  for (const block of blocks) {
+    const title = stripHtml(extractTag(block, 'news:title'));
+    const link = decodeHtmlEntities(extractTag(block, 'loc').trim());
+    if (!title || !link || !/^https?:\/\//i.test(link)) continue;
+    const rawDate = extractTag(block, 'news:publication_date') || extractTag(block, 'lastmod');
+    const imgLoc = extractTag(block, 'image:loc');
+    items.push({
+      title,
+      link,
+      summary: '',
+      publishedAt: parseDateSafe(rawDate),
+      author: '',
+      categories: [],
+      imageUrl: imgLoc ? decodeHtmlEntities(imgLoc.trim()) : ''
+    });
+  }
+  items.sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));
   return items;
 }
 
@@ -232,7 +272,7 @@ export async function fetchFeed(source, timeoutMs = 8000) {
       return { source, items: [], error: `HTTP ${res.status}` };
     }
     const xml = await res.text();
-    const items = parseFeedXml(xml);
+    const items = parseFeedXml(xml, source);
     return { source, items, error: null };
   } catch (err) {
     return { source, items: [], error: err.message || 'fetch failed' };

@@ -281,6 +281,47 @@ export function rebuildJournalistScores(db) {
 }
 
 /**
+ * 輕量抓取原文章頁面的 og meta（圖片、摘要、作者），僅讀取頁首片段
+ */
+export async function fetchOgMeta(targetUrl, timeoutMs = 6000) {
+  const empty = { image: '', description: '', author: '' };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(targetUrl, {
+      signal: ctrl.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8'
+      }
+    });
+    if (!res.ok) return empty;
+    const html = (await res.text()).slice(0, 160000);
+    const metaVal = (attr, name) => {
+      const r1 = new RegExp(`<meta[^>]*${attr}=["']${name}["'][^>]*content=["']([^"']+)["']`, 'i');
+      const r2 = new RegExp(`<meta[^>]*content=["']([^"']+)["'][^>]*${attr}=["']${name}["']`, 'i');
+      return html.match(r1)?.[1] || html.match(r2)?.[1] || '';
+    };
+    let img = metaVal('property', 'og:image') || metaVal('name', 'twitter:image') || '';
+    img = stripHtml(img).trim();
+    if (img.startsWith('//')) img = `https:${img}`;
+    if (img && !/^https?:\/\//i.test(img)) {
+      try { img = new URL(img, targetUrl).toString(); } catch { img = ''; }
+    }
+    if (/logo|avatar|icon|placeholder|noimage|default[-_]?image/i.test(img)) img = '';
+    const description = stripHtml(metaVal('property', 'og:description') || metaVal('name', 'description') || '').trim();
+    const author = stripHtml(metaVal('property', 'article:author') || metaVal('name', 'author') || '').trim();
+    return { image: img, description, author };
+  } catch {
+    return empty;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * RSS 未附圖時，輕量抓取原文章頁面的 og:image 作為封面圖（僅讀取頁首片段）
  */
 export async function fetchOgImage(targetUrl, timeoutMs = 6000) {
@@ -404,12 +445,35 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
     ON CONFLICT(url) DO NOTHING
   `);
 
+  // Phase 0: enrich thin items (sitemap / Google News sources) with og meta before analysis
+  const slicedFeeds = feedResults
+    .filter(res => res.items && res.items.length > 0)
+    .map(res => ({ source: res.source, items: res.items.slice(0, maxPerFeed) }));
+  const enrichTargets = [];
+  for (const f of slicedFeeds) {
+    for (const item of f.items) {
+      if ((item.summary || '').length < 50 && !/news\.google\.com/.test(item.link)) enrichTargets.push(item);
+    }
+  }
+  {
+    let cursor = 0;
+    async function enrichWorker() {
+      while (cursor < enrichTargets.length) {
+        const item = enrichTargets[cursor++];
+        const meta = await fetchOgMeta(item.link);
+        if (meta.description && meta.description.length > (item.summary || '').length) item.summary = meta.description;
+        if (!item.imageUrl && meta.image) item.imageUrl = meta.image;
+        if (!item.author && meta.author) item.author = meta.author;
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(8, enrichTargets.length) }, () => enrichWorker()));
+  }
+
   // Phase 1: analyze everything first so cover images can be filled before writing
   const analyzedPassed = [];
   const analyzedNoise = [];
-  for (const res of feedResults) {
-    if (!res.items || res.items.length === 0) continue;
-    const slice = res.items.slice(0, maxPerFeed);
+  for (const res of slicedFeeds) {
+    const slice = res.items;
     for (const item of slice) {
       totalFetched++;
       const analyzed = analyzeArticle({
