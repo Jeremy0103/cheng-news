@@ -338,3 +338,65 @@ test('Meta demo example restores an intercepted sensational headline', async () 
     server.close();
   }
 });
+
+test('News sitemap parser extracts titles, dates and images', async () => {
+  const { parseFeedXml } = await import('../src/services/rssParser.js');
+  const xml = `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url><loc>https://example.com/a1</loc><news:news><news:publication_date>2026-12-14T01:00:00+08:00</news:publication_date><news:title>台中捷運綠線延伸核定</news:title></news:news><image:image><image:loc>https://example.com/a1.jpg</image:loc></image:image></url>
+  <url><loc>https://example.com/a2</loc><news:news><news:publication_date>2026-12-14T02:00:00+08:00</news:publication_date><news:title>台股收盤上漲</news:title></news:news></url>
+  </urlset>`;
+  const items = parseFeedXml(xml);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].title, '台股收盤上漲'); // sorted newest first
+  assert.equal(items[1].imageUrl, 'https://example.com/a1.jpg');
+});
+
+test('Google News titles have outlet suffix stripped and LIVE streams are noise', async () => {
+  const { parseFeedXml } = await import('../src/services/rssParser.js');
+  const { evaluateNoiseFilter } = await import('../src/services/newsAnalyzer.js');
+  const xml = `<rss><channel><item><title>北市電動機車補助將截止 最高領4.9萬 - TVBS新聞</title><link>https://news.google.com/rss/articles/ABC</link><description>&lt;a href="x"&gt;北市電動機車補助將截止&lt;/a&gt;</description><pubDate>Sun, 14 Dec 2026 01:00:00 GMT</pubDate></item></channel></rss>`;
+  const items = parseFeedXml(xml, { googleNews: true });
+  assert.equal(items[0].title, '北市電動機車補助將截止 最高領4.9萬');
+  assert.equal(items[0].summary, '');
+  assert.ok(evaluateNoiseFilter('【LIVE】冬至前降溫訊號明顯', '', {}).isNoise);
+});
+
+test('Batch2 APIs: servicebar, morning digest, event follows, push subscribe', async () => {
+  const { createApp } = await import('../src/server.js');
+  const { getDb } = await import('../src/db/database.js');
+  const db = getDb(':memory:');
+  const now = new Date().toISOString();
+  db.prepare(`INSERT INTO event_clusters (id, canonical_title, category, outlet_count, spectrum_count, updated_at) VALUES ('clu_t1', '台中捷運藍線動工', 'env', 3, 2, ?)`).run(now);
+  const ins = db.prepare(`INSERT INTO articles (id, source_id, outlet, spectrum, spectrum_label, category, original_title, calm_title, summary, url, journalist_id, journalist_name, is_anonymous, published_at, fetched_at, cluster_id, is_weekly_feature) VALUES (?, 'cna-local', '中央社', 'public', '公共通訊社', 'env', ?, ?, ?, ?, '', '測試記者', 0, ?, ?, 'clu_t1', 0)`);
+  ins.run('art_t1', '台中捷運藍線動工', '台中捷運藍線動工', '台中捷運藍線今日動工，交通局發布施工管制公告。', 'https://example.com/1', now, now);
+  ins.run('art_t2', '國1竹北段追撞塞車', '國1竹北段追撞塞車', '國道一號竹北段追撞事故造成回堵，警方進行交通管制。', 'https://example.com/2', now, now);
+
+  const app = createApp(db);
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const sb = await (await fetch(`${base}/api/servicebar`)).json();
+    assert.ok(Array.isArray(sb.weather));
+    assert.ok(sb.groups.traffic.some(i => i.id === 'art_t2'));
+    assert.ok(sb.groups.notice.some(i => i.id === 'art_t1'));
+
+    const mo = await (await fetch(`${base}/api/morning`)).json();
+    assert.ok(mo.top.length >= 1);
+    assert.ok(mo.shareText.includes('澄訊'));
+
+    const fol = await (await fetch(`${base}/api/events/follow`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clusterId: 'clu_t1' }) })).json();
+    assert.equal(fol.follow.unseenCount, 0);
+    ins.run('art_t3', '捷運藍線施工進度更新', '捷運藍線施工進度更新', '捷運藍線施工進度更新，預計提前完工。', 'https://example.com/3', now, now);
+    const following = await (await fetch(`${base}/api/events/following`)).json();
+    assert.equal(following.totalUnseen, 1);
+    assert.equal(following.follows[0].newArticles[0].id, 'art_t3');
+    await fetch(`${base}/api/events/following/${fol.follow.id}/seen`, { method: 'POST' });
+    const after = await (await fetch(`${base}/api/events/following`)).json();
+    assert.equal(after.totalUnseen, 0);
+
+    const sub = await (await fetch(`${base}/api/push/subscribe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: { endpoint: 'https://example.com/push/1', keys: { p256dh: 'x', auth: 'y' } } }) })).json();
+    assert.equal(sub.ok, true);
+  } finally {
+    server.close();
+  }
+});
