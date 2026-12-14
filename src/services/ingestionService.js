@@ -32,6 +32,23 @@ export function extractBigrams(text = '') {
   return grams;
 }
 
+/**
+ * Entity grams: CJK trigrams (names, event names) + alphanumeric tokens (WTT, MLB)
+ */
+export function extractEntityGrams(text = '') {
+  const clean = text.replace(/[^\u4e00-\u9fa5A-Za-z0-9]/g, ' ');
+  const grams = new Set();
+  const cjkChunks = clean.match(/[\u4e00-\u9fa5]{3,}/g) || [];
+  for (const chunk of cjkChunks) {
+    for (let i = 0; i < chunk.length - 2; i++) {
+      grams.add(chunk.slice(i, i + 3));
+    }
+  }
+  const alnum = clean.match(/[A-Za-z]{2,}|\d{3,4}/g) || [];
+  for (const tok of alnum) grams.add(tok.toUpperCase());
+  return grams;
+}
+
 function bigramOverlapScore(setA, setB) {
   if (setA.size === 0 || setB.size === 0) return { shared: 0, score: 0 };
   let shared = 0;
@@ -57,45 +74,66 @@ export function rebuildEventClusters(db) {
 
   const tokenized = rows.map(r => ({
     ...r,
-    grams: extractBigrams(`${r.calm_title} ${r.original_title}`)
+    grams: extractBigrams(`${r.calm_title} ${r.original_title}`),
+    entities: extractEntityGrams(`${r.calm_title} ${r.original_title}`)
   }));
 
-  const visited = new Set();
-  const clusters = [];
+  // Union-find over all pairs: single-linkage so A~B and B~C merge into one event
+  const parent = tokenized.map((_, i) => i);
+  const find = (x) => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
 
   for (let i = 0; i < tokenized.length; i++) {
-    const seed = tokenized[i];
-    if (visited.has(seed.id)) continue;
-
-    const members = [seed];
-    const outlets = new Set([seed.outlet]);
-
     for (let j = i + 1; j < tokenized.length; j++) {
-      const cand = tokenized[j];
-      if (visited.has(cand.id)) continue;
-
-      const { shared, score } = bigramOverlapScore(seed.grams, cand.grams);
-      if (shared >= 4 && score >= 0.34) {
-        members.push(cand);
-        outlets.add(cand.outlet);
-      }
+      const a = tokenized[i];
+      const b = tokenized[j];
+      if (find(i) === find(j)) continue;
+      const { shared, score } = bigramOverlapScore(a.grams, b.grams);
+      let sharedEntities = 0;
+      const [smallE, largeE] = a.entities.size <= b.entities.size ? [a.entities, b.entities] : [b.entities, a.entities];
+      for (const e of smallE) if (largeE.has(e)) sharedEntities++;
+      const match =
+        (shared >= 4 && score >= 0.30) ||
+        (shared >= 3 && score >= 0.45) ||
+        sharedEntities >= 2 ||
+        (sharedEntities >= 1 && shared >= 3 && score >= 0.25);
+      if (match) union(i, j);
     }
+  }
 
-    if (outlets.size >= 2) {
-      members.forEach(m => visited.add(m.id));
-      // Pick the highest quality calm headline as canonical title
-      const best = [...members].sort((a, b) => b.overall_quality_score - a.overall_quality_score)[0];
-      const spectrums = new Set(members.map(m => m.spectrum));
-      const clusterId = 'clu_' + crypto.createHash('md5').update(best.id).digest('hex').slice(0, 10);
-      clusters.push({
-        id: clusterId,
-        canonicalTitle: best.calm_title,
-        category: best.category,
-        outletCount: outlets.size,
-        spectrumCount: spectrums.size,
-        memberIds: members.map(m => m.id)
-      });
-    }
+  const groups = new Map();
+  tokenized.forEach((r, i) => {
+    const root = find(i);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(r);
+  });
+
+  const clusters = [];
+  for (const members of groups.values()) {
+    const outlets = new Set(members.map(m => m.outlet));
+    if (outlets.size < 2) continue;
+    // Pick the highest quality calm headline as canonical title
+    const best = [...members].sort((a, b) => b.overall_quality_score - a.overall_quality_score)[0];
+    const spectrums = new Set(members.map(m => m.spectrum));
+    const clusterId = 'clu_' + crypto.createHash('md5').update(best.id).digest('hex').slice(0, 10);
+    clusters.push({
+      id: clusterId,
+      canonicalTitle: best.calm_title,
+      category: best.category,
+      outletCount: outlets.size,
+      spectrumCount: spectrums.size,
+      memberIds: members.map(m => m.id)
+    });
   }
 
   db.exec('BEGIN');

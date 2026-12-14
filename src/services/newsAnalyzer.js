@@ -352,7 +352,8 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
   if (tags.length > 0) {
     calm = calm
       .replace(/[！!]+/g, '：')
-      .replace(/全網(氣炸|暴動|看傻|崩潰|怒喊|慌了|瘋傳)/g, '引發社群討論')
+      .replace(/全網(氣炸|暴動|看傻|崩潰|怒喊|怒轟|炸鍋|慌了|瘋傳)/g, '引發社群討論')
+      .replace(/(炸鍋|暴動)/g, '熱議')
       .replace(/網(怒喊|怒轟|看傻|驚呼|嗨翻|酸爆|笑翻)[：: ]*/g, '部分網友討論')
       .replace(/(痛批|怒嗆|狂酸|狠酸|反嗆|開砲)/g, '批評')
       .replace(/(戰翻|吵翻天|大暴走|引爆口水戰)/g, '出現分歧討論')
@@ -363,6 +364,11 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
       .replace(/：+/g, '：')
       .replace(/：$/g, '')
       .trim();
+
+    // Question-mark disclaimer: turn the hedged question into a plain statement
+    if (tags.includes('問號免責釣魚法')) {
+      calm = calm.replace(/嗎[？?]$/, '').replace(/[？?]$/, '').trim();
+    }
 
     // If title had heavy curiosity gap ("這東西"/"這件事") and summary has concrete first sentence, blend fact
     if (/這東西|這件事|這招/.test(calm) && summary.length > 20) {
@@ -566,12 +572,18 @@ export function analyzeArticle({
     : '已包含多方脈絡或專家觀察，後續可持續追蹤政策落地進度與官方公開數據更新。';
 
   // Weekly feature qualification (AI Curator) — score spreads with depth/verify/overall
+  const primarySources = inferPrimarySources(category, combined, source.outlet, url);
+
   const weeklyAiScore = clamp(
     overallQualityScore * 0.40
     + depthScore * 0.28
     + verifyScore * 0.22
     + (source.isFeatureSource ? 4 : 0)
-    + Math.min(4, Math.floor(cleanSummary.length / 90))
+    + Math.min(4, cleanSummary.length / 90)
+    + facts.length * 0.4
+    + primarySources.length * 0.3
+    + (balanceScore - 75) * 0.06
+    + (publicValueScore - 80) * 0.05
     + (titleHonestyScore >= 88 ? 2 : titleHonestyScore < 70 ? -8 : 0)
     - (journalist.isAnonymous ? 6 : 0)
   );
@@ -624,7 +636,7 @@ export function analyzeArticle({
     xraySegments: buildXraySegments(cleanSummary),
     missingAngles,
     facts,
-    primarySources: inferPrimarySources(category, combined, source.outlet, url),
+    primarySources,
     isWeeklyFeature,
     weeklyAiScore,
     weeklyBriefing,
