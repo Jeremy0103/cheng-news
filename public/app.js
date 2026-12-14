@@ -167,6 +167,7 @@ async function loadMeta() {
   state.bookmarkedArticles = new Set(data.bookmarkedArticles || []);
   state.metaStats = data.stats;
   state.sourcesCount = data.sourcesCount;
+  state.demoExample = data.demoExample || null;
   state.lastRun = data.lastRun;
   state.llm = data.llm;
 
@@ -301,7 +302,7 @@ function renderArticleCard(a) {
               <strong>${escapeHtml(a.journalistName)}</strong>
               <span class="time-label">・${escapeHtml(a.outlet)}</span>
             </span>
-            ${a.journalistScore ? `<span class="badge badge-success tabular" title="記者專業評分（查證、標題誠實、平衡、公共價值、深耕五維，經篇數校正）">專業 ${a.journalistScore}</span>` : ''}
+            ${a.journalistScore ? `<span class="badge badge-success tabular" title="記者專業評分（查證、標題誠實、平衡、公共價值、深耕五維，經篇數校正）">專業評分 ${a.journalistScore}</span>` : ''}
           </button>
           <button class="btn btn-sm ${isFollowed ? 'btn-primary' : ''}" data-follow-id="${a.journalistId}">
             ${isFollowed ? '已追蹤' : '＋追蹤'}
@@ -484,7 +485,7 @@ async function renderHomeOrCategory(catId) {
               <button class="journalist-chip" data-journalist-id="${hero.journalistId}">
                 <span class="avatar">${escapeHtml(hero.journalistName.slice(0, 1))}</span>
                 <span><strong>${escapeHtml(hero.journalistName)}</strong><span class="time-label">・${escapeHtml(hero.outlet)}</span></span>
-                ${hero.journalistScore ? `<span class="badge badge-success tabular" title="記者專業評分（五維專業工法，經篇數校正）">專業 ${hero.journalistScore}</span>` : ''}
+                ${hero.journalistScore ? `<span class="badge badge-success tabular" title="記者專業評分（五維專業工法，經篇數校正）">專業評分 ${hero.journalistScore}</span>` : ''}
               </button>
               <div style="display:flex;align-items:center;gap:8px;">
                 <button class="btn btn-sm ${hFollowed ? 'btn-primary' : ''}" data-follow-id="${hero.journalistId}">
@@ -545,6 +546,7 @@ async function renderHomeOrCategory(catId) {
             ${mustReads.map((m, idx) => `
               <article class="card mustread-card" data-article-id="${m.id}">
                 <span class="mustread-num tabular">${idx + 1}</span>
+                ${thumbHtml(m, 'mustread-thumb')}
                 <div class="mustread-body">
                   <h3>${escapeHtml(m.calmTitle)}</h3>
                   <p class="mustread-why">為什麼重要：${escapeHtml(m.whyItMatters || '')}</p>
@@ -558,16 +560,19 @@ async function renderHomeOrCategory(catId) {
     }
 
     // Title-restoration demo: make the differentiator visible in five seconds
-    const demoItem = items.find(a => a.clickbaitTags && a.clickbaitTags.length > 0 && a.originalTitle !== a.calmTitle);
+    const demoFeedItem = items.find(a => a.clickbaitTags && a.clickbaitTags.length > 0 && a.originalTitle !== a.calmTitle);
+    const demoItem = demoFeedItem
+      ? { originalTitle: demoFeedItem.originalTitle, calmTitle: demoFeedItem.calmTitle, tags: demoFeedItem.clickbaitTags, outlet: demoFeedItem.outlet }
+      : state.demoExample;
     if (demoItem) {
       html += `
         <section class="section-block">
           <div class="card demo-strip">
             <div class="demo-text">
-              <strong>澄訊怎麼處理聳動標題？</strong>
-              <p class="demo-orig">原標題：<s>${escapeHtml(demoItem.originalTitle)}</s></p>
+              <strong>標題還原示範：澄訊怎麼處理聳動標題？</strong>
+              <p class="demo-orig">原標題（${escapeHtml(demoItem.outlet || '原媒體')}）：<s>${escapeHtml(demoItem.originalTitle)}</s></p>
               <p class="demo-calm">還原後：${escapeHtml(demoItem.calmTitle)}</p>
-              <div class="tag-row">${demoItem.clickbaitTags.map(t => `<span class="badge badge-error">${escapeHtml(t)}</span>`).join('')}</div>
+              <div class="tag-row">${(demoItem.tags || []).map(t => `<span class="badge badge-error">${escapeHtml(t)}</span>`).join('')}</div>
             </div>
             <button class="btn btn-primary" data-jump-tab="analyzer">分析我收到的新聞</button>
           </div>
@@ -640,7 +645,7 @@ async function renderHomeOrCategory(catId) {
                     </div>
                     <div class="tag-row">
                       <span class="badge badge-neutral">${escapeHtml(j.primaryBeatLabel)}</span>
-                      ${j.boostPct > 0 ? `<span class="badge badge-primary tabular">曝光 +${j.boostPct}%</span>` : ''}
+                      ${j.boostPct > 0 ? `<span class="badge badge-primary">本期推薦記者</span>` : ''}
                     </div>
                     <p style="margin:0;font-size:12px;color:var(--muted);">${escapeHtml(j.bio)}</p>
                   </div>
@@ -1311,7 +1316,7 @@ async function openArticleDetail(articleId) {
               <div>
                 <div style="display:flex;align-items:center;gap:6px;">
                   <strong style="font-size:14px;">${escapeHtml(j.name)}</strong>
-                  <span class="badge badge-success tabular">專業 ${j.score}</span>
+                  <span class="badge badge-success tabular">專業評分 ${j.score}</span>
                 </div>
                 <div class="time-label">${escapeHtml(a.outlet)}・點擊檢視記者五維雷達圖與代表作</div>
               </div>
@@ -1358,8 +1363,8 @@ async function openArticleDetail(articleId) {
                   <span class="time-label">${escapeHtml(peer.outlet)}</span>
                 </div>
                 <div>
-                  <div style="font-weight:700;margin-bottom:3px;">${peer.originalTitle.length > 70 ? '原媒體導言：' : '原媒體標題：'}</div>
-                  <div>${escapeHtml(peer.originalTitle)}</div>
+                  <div style="font-weight:700;margin-bottom:3px;">${(peer.originalTitle || '').length > 70 ? '原媒體導言：' : '原媒體標題：'}</div>
+                  <div>${escapeHtml(peer.originalTitle || peer.calmTitle || '')}</div>
                 </div>
                 <div>
                   <div style="font-weight:700;margin-bottom:3px;">敘事摘要：</div>
