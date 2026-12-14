@@ -469,7 +469,13 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
     .replace(/[！!]+/g, '：')
     .replace(/[？?](?=[^？?\s])/g, '：')
     .replace(/\.\.\.|…+/g, '')
+    .replace(/驚悚/g, '')
+    .replace(/慘死/g, '身亡')
+    .replace(/夾殺/g, '夾擊身亡')
+    .replace(/「臟器外露」|臟器外露/g, '')
+    .replace(/破表/g, '創新高')
     .replace(/：+/g, '：')
+    .replace(/：\s+(?=[\u4e00-\u9fa5])/g, '：')
     .replace(/：$/, '')
     .trim();
   if (/[？?]$/.test(calm)) calm = calm.replace(/嗎[？?]$/, '').replace(/[？?]$/, '').trim();

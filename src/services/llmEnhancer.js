@@ -92,6 +92,7 @@ const REWRITE_BANNED = [
   '下場', '這招', '這東西', '這件事', '背後原因', '原因曝光', '原因揭曉', '結局曝光',
   '神逆轉', '大洗牌', '打趴', '橫空出世', '網友', '全網', '外媒驚呆', '日網', '韓網',
   '慘死', '慘了', '驚悚', '恐怖', '太扯', '洋蔥', '慎入', '小心', '注意了', '快看',
+  '一次看', '懶人包', '必知', '破表', '搶客', '逆轉', '幕後黑手', '臟器外露', '夾殺',
   '不看後悔', '必看', '瘋傳', '熱議', '引爆', '轟動', '超狂', '狂推', '爆紅'
 ];
 const SIMPLIFIED_MARKERS = ['这', '个', '们', '国', '时', '过', '还', '进', '远', '运', '车', '马', '门', '问', '间', '开', '关', '闻', '阅', '乐', '书', '长', '万', '与', '为', '无', '发', '现', '后', '里', '点', '头', '边', '达', '选', '适', '递', '迟', '逊', '逻', '郁', '郑', '邓', '赵', '钱', '孙', '刘', '张', '黄', '吴', '杨', '韩', '叶', '吕', '萧', '冯', '蒋', '贾', '魏', '薛', '闫', '谭', '廖', '邹', '陆', '郝', '钟', '谭', '汤', '黎', '贺', '赖', '龚', '龙', '凤', '桥', '滨', '汇', '园', '场', '庙', '岭', '芦', '岛', '屿', '盐', '东', '门', '庆', '丰', '乐', '云', '丽', '宝', '华', '兴', '义', '兰', '罗', '苏', '陈'];
@@ -130,6 +131,9 @@ const REWRITE_PROMPT = `你是台灣新聞編輯，負責把新聞標題改寫�
 7. 原標題已平實者，僅微調標點與贅字，不改變用詞與事實。
 8. 長度以 12–40 字為原則，最多 48 字；繁體中文、台灣用語；專有名詞與引號內的正式名稱保留。
 9. 體育賽事保留比分與勝負；財經保留指數、漲跌與金額數字。
+10. 保留原標題的關鍵事實（程度、規模、比較基準、傷亡與影響數字），不得刪減核心資訊；摘要補充的事實可納入，但不得取代原標題主軸。
+11. 引號內的煽情引言（如「幕後黑手」「臟器外露」）改寫為事實描述，不保留煽情引言；血腥細節以「身亡／重傷」等中性詞取代。
+12. 不用「一次看／懶人包／必知／總整理」等彙整釣魚詞，直接寫出事件本身。
 
 範例：
 原標題：台股出現「罕見現象」！阮慕驊訝異密集程度超越金融海嘯：30年沒見過
@@ -208,5 +212,31 @@ export async function rewriteTitlesBatch(items = []) {
     }
   }
   await Promise.all(Array.from({ length: Math.min(3, batches.length) }, () => worker()));
+
+  // Retry pass: smaller batches for items the first pass missed (parse gaps)
+  const missed = items.filter(it => !results.has(it.id));
+  if (missed.length > 0 && !rateLimited && rewriteCallsToday < REWRITE_DAILY_CAP) {
+    const retryBatches = [];
+    for (let i = 0; i < missed.length; i += 8) retryBatches.push(missed.slice(i, i + 8));
+    for (const batch of retryBatches) {
+      if (rewriteCallsToday >= REWRITE_DAILY_CAP) break;
+      const payload = batch.map(it => ({ id: it.id, title: it.title, summary: String(it.summary || '').slice(0, 220) }));
+      try {
+        rewriteCallsToday++;
+        const raw = await callGeminiJson(REWRITE_PROMPT + JSON.stringify(payload));
+        const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
+        if (Array.isArray(parsed)) {
+          for (const row of parsed) {
+            const src = batch.find(b => b.id === row.id);
+            if (src && validateRewrittenTitle(row.calmTitle, src.title, src.summary)) {
+              results.set(src.id, String(row.calmTitle).trim());
+            }
+          }
+        }
+      } catch (e) {
+        if (e.status === 429) break;
+      }
+    }
+  }
   return results;
 }
