@@ -1467,3 +1467,28 @@ html, body { overflow-x: clip; }
   }
   .ticker-title { -webkit-line-clamp: 2; }
 }
+
+/* ---- Mobile fixes round 5 (2026-12-14) ---- */
+.ticker-items { scroll-snap-type: x proximity; scroll-padding-right: 42px; }
+.ticker-item { scroll-snap-align: start; }
+.ticker-bar::after {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  right: 6px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+.main-nav { scroll-padding-right: 38px; }
+.main-nav-wrap::after {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 7px;
+  right: 4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.10);
+}
+@media (max-width: 720px) {
+  .ticker-items { padding-right: 42px; }
+  .main-nav { padding-right: 38px; }
+}
