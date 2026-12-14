@@ -284,7 +284,7 @@ export function rebuildJournalistScores(db) {
  * 輕量抓取原文章頁面的 og meta（圖片、摘要、作者），僅讀取頁首片段
  */
 export async function fetchOgMeta(targetUrl, timeoutMs = 6000) {
-  const empty = { image: '', description: '', author: '' };
+  const empty = { image: '', description: '', author: '', section: '' };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -313,7 +313,12 @@ export async function fetchOgMeta(targetUrl, timeoutMs = 6000) {
     if (/logo|avatar|icon|placeholder|noimage|default[-_]?image/i.test(img)) img = '';
     const description = stripHtml(metaVal('property', 'og:description') || metaVal('name', 'description') || '').trim();
     const author = stripHtml(metaVal('property', 'article:author') || metaVal('name', 'author') || '').trim();
-    return { image: img, description, author };
+    let section = stripHtml(metaVal('property', 'article:section') || '').trim();
+    if (!section) {
+      const m = html.match(/"articleSection"\s*:\s*(?:\[\s*)?"([^"]{1,30})"/);
+      if (m) section = stripHtml(m[1]).trim();
+    }
+    return { image: img, description, author, section };
   } catch {
     return empty;
   } finally {
@@ -402,14 +407,14 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
       journalist_id, journalist_name, is_anonymous,
       public_value_score, verify_score, title_honesty_score, balance_score, depth_score, overall_quality_score,
       source_breakdown, xray_segments, missing_angles, facts, primary_sources,
-      is_weekly_feature, weekly_ai_score, weekly_briefing, read_minutes, image_url
+      is_weekly_feature, weekly_ai_score, weekly_briefing, read_minutes, image_url, source_section
     ) VALUES (
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?, ?
     )
     ON CONFLICT(url) DO UPDATE SET
       category = excluded.category,
@@ -435,6 +440,7 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
       weekly_briefing = excluded.weekly_briefing,
       read_minutes = excluded.read_minutes,
       image_url = COALESCE(NULLIF(excluded.image_url, ''), articles.image_url),
+      source_section = COALESCE(NULLIF(excluded.source_section, ''), articles.source_section),
       fetched_at = excluded.fetched_at
   `);
 
@@ -449,10 +455,20 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
   const slicedFeeds = feedResults
     .filter(res => res.items && res.items.length > 0)
     .map(res => ({ source: res.source, items: res.items.slice(0, maxPerFeed) }));
+  // Reuse previously fetched source sections so re-ingestion keeps the
+  // outlet's own placement without refetching every article page.
+  const knownSections = new Map();
+  try {
+    for (const r of db.prepare("SELECT url, source_section FROM articles WHERE source_section != ''").all()) {
+      knownSections.set(r.url, r.source_section);
+    }
+  } catch { /* column may not exist on very old DBs */ }
   const enrichTargets = [];
   for (const f of slicedFeeds) {
     for (const item of f.items) {
-      if ((item.summary || '').length < 50 && !/news\.google\.com/.test(item.link)) enrichTargets.push(item);
+      item.sourceSection = knownSections.get(item.link) || '';
+      const needsSection = !item.sourceSection && !(item.categories && item.categories.length);
+      if (((item.summary || '').length < 50 || needsSection) && !/news\.google\.com/.test(item.link)) enrichTargets.push(item);
     }
   }
   {
@@ -464,6 +480,7 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
         if (meta.description && meta.description.length > (item.summary || '').length) item.summary = meta.description;
         if (!item.imageUrl && meta.image) item.imageUrl = meta.image;
         if (!item.author && meta.author) item.author = meta.author;
+        if (!item.sourceSection && meta.section) item.sourceSection = meta.section;
       }
     }
     await Promise.all(Array.from({ length: Math.min(8, enrichTargets.length) }, () => enrichWorker()));
@@ -483,6 +500,7 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
         publishedAt: item.publishedAt,
         author: item.author,
         categories: item.categories,
+        sourceSection: item.sourceSection || '',
         imageUrl: item.imageUrl || '',
         source: res.source
       });
@@ -553,7 +571,8 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
             analyzed.weeklyAiScore,
             JSON.stringify(analyzed.weeklyBriefing),
             analyzed.readMinutes,
-            analyzed.imageUrl || ''
+            analyzed.imageUrl || '',
+            analyzed.sourceSection || ''
           );
     }
     db.exec('COMMIT');

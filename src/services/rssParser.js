@@ -224,7 +224,7 @@ export function parseFeedXml(xmlText = '', source = {}) {
       author = stripHtml(extractTag(block, 'dc:creator'));
     }
 
-    const categories = extractAllTags(block, 'category');
+    const categories = [...extractAllTags(block, 'category'), ...extractAllTags(block, 'dc:subject')];
 
     let title = rawTitle;
     let cleanSummary = summary;
