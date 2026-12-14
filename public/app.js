@@ -2213,6 +2213,23 @@ async function init() {
 
   refreshEventFollows();
 
+  // Fresh deploy: if the DB is still ingesting, poll until articles arrive, then re-render
+  (async () => {
+    for (let i = 0; i < 12; i++) {
+      try {
+        const h = await api('/api/health');
+        if (h.articlesCount > 0) {
+          if (state.metaStats.articlesCount === 0) {
+            await loadMeta();
+            renderCurrentView();
+          }
+          return;
+        }
+      } catch { /* retry */ }
+      await new Promise(r => setTimeout(r, 6000));
+    }
+  })();
+
   document.getElementById('btnOpenNoiseLog').addEventListener('click', () => {
     state.activeTab = 'charter';
     renderNav();
