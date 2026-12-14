@@ -1492,3 +1492,11 @@ html, body { overflow-x: clip; }
   .ticker-items { padding-right: 42px; }
   .main-nav { padding-right: 38px; }
 }
+
+/* ---- Mobile fixes round 6 (2026-12-14): reserve gutter for scroll arrows ---- */
+.ticker-items { margin-right: 36px; }
+.main-nav { margin-right: 36px; }
+@media (max-width: 720px) {
+  .ticker-item { width: 92%; }
+  .nav-tab { padding: 12px 8px; font-size: calc(14.5px * var(--font-scale, 1)); }
+}
