@@ -436,6 +436,7 @@ function renderNav() {
     html += `<button class="nav-tab ${state.activeTab === tab.id ? 'active' : ''}" data-tab="${tab.id}">${escapeHtml(tab.label)}</button>`;
   });
   nav.innerHTML = html;
+  nav.querySelector('.nav-tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   nav.querySelectorAll('.nav-tab').forEach(btn => {
     btn.addEventListener('click', () => {
       state.activeTab = btn.dataset.tab;
@@ -1513,7 +1514,7 @@ async function renderJournalistsView() {
   `;
 
   if (items.length === 0) {
-    html += `<div class="card loading-box">此路線目前尚未累積具名記者檔案，請切換其他路線或點擊右上角「同步最新新聞」。</div>`;
+    html += `<div class="card loading-box">此路線目前尚未累積具名記者檔案，請切換其他路線或點擊右上角「同步新聞」。</div>`;
   } else {
     html += `
       <div class="journalist-grid">
@@ -2526,6 +2527,24 @@ async function init() {
   document.getElementById('btnEventBell')?.addEventListener('click', openEventFollowsPanel);
   document.getElementById('btnSyncPanel')?.addEventListener('click', openSyncPanel);
 
+  // Font scaling (persisted; head inline script applies it before paint)
+  const FONT_STEPS = [0.9, 1, 1.125, 1.25, 1.4];
+  let fontScale = parseFloat(localStorage.getItem('cheng_font_scale')) || 1;
+  const applyFontScale = () => {
+    document.documentElement.style.setProperty('--font-scale', fontScale);
+    localStorage.setItem('cheng_font_scale', String(fontScale));
+  };
+  const stepFont = dir => {
+    let idx = FONT_STEPS.findIndex(s => Math.abs(s - fontScale) < 0.01);
+    if (idx < 0) idx = 1;
+    idx = Math.min(FONT_STEPS.length - 1, Math.max(0, idx + dir));
+    fontScale = FONT_STEPS[idx];
+    applyFontScale();
+    showToast(`字體大小：${Math.round(fontScale * 100)}%`);
+  };
+  document.getElementById('btnFontDec')?.addEventListener('click', () => stepFont(-1));
+  document.getElementById('btnFontInc')?.addEventListener('click', () => stepFont(1));
+
   // PWA: service worker + install prompt + push state
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').then(async reg => {
@@ -2633,7 +2652,7 @@ async function init() {
     } finally {
       btn.classList.remove('spinning');
       btn.disabled = false;
-      lbl.textContent = '同步最新新聞';
+      lbl.textContent = '同步新聞';
     }
   });
 

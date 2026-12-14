@@ -22,7 +22,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="澄訊" />
-  <link rel="stylesheet" href="/styles.css?v=20261214-10" />
+  <link rel="stylesheet" href="/styles.css?v=20261214-12" />
+  <script>try{var fs=parseFloat(localStorage.getItem('cheng_font_scale'));if(fs>=0.8&&fs<=1.5)document.documentElement.style.setProperty('--font-scale',fs);}catch(e){}</script>
 </head>
 <body>
   <header class="site-header">
@@ -45,8 +46,11 @@
           <span class="sep">|</span>
           <button id="btnRefreshFeeds" class="sync-btn" title="立即重新同步台灣公開新聞來源">
             <span id="syncSpinner" class="sync-icon">↻</span>
-            <span id="syncLabel">同步最新新聞</span>
+            <span id="syncLabel">同步新聞</span>
           </button>
+          <span class="sep">|</span>
+          <button id="btnFontDec" class="text-link font-btn" title="縮小字體">A−</button>
+          <button id="btnFontInc" class="text-link font-btn" title="放大字體">A＋</button>
           <span class="sep">|</span>
           <button id="btnThemeToggle" class="text-link" title="切換日間／夜間閱讀模式">夜間模式</button>
           <span class="sep hide-sm">|</span>
@@ -149,6 +153,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/app.js?v=20261214-10"></script>
+  <script type="module" src="/app.js?v=20261214-12"></script>
 </body>
 </html>
