@@ -385,17 +385,21 @@ test('Batch2 APIs: servicebar, morning digest, event follows, push subscribe', a
     assert.ok(mo.top.length >= 1);
     assert.ok(mo.shareText.includes('澄訊'));
 
-    const fol = await (await fetch(`${base}/api/events/follow`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clusterId: 'clu_t1' }) })).json();
-    assert.equal(fol.follow.unseenCount, 0);
+    // Client-owned follows: resolve cluster members, then ask for status.
+    const clusterInfo = await (await fetch(`${base}/api/events/cluster/clu_t1`)).json();
+    assert.ok(clusterInfo.memberIds.length >= 2);
+    const myFollow = { key: 'clu_t1', clusterId: 'clu_t1', title: clusterInfo.title, knownArticleIds: clusterInfo.memberIds, followedAt: Date.now() };
+    const status0 = await (await fetch(`${base}/api/events/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ follows: [myFollow] }) })).json();
+    assert.equal(status0.totalUnseen, 0);
     ins.run('art_t3', '捷運藍線施工進度更新', '捷運藍線施工進度更新', '捷運藍線施工進度更新，預計提前完工。', 'https://example.com/3', now, now);
-    const following = await (await fetch(`${base}/api/events/following`)).json();
-    assert.equal(following.totalUnseen, 1);
-    assert.equal(following.follows[0].newArticles[0].id, 'art_t3');
-    await fetch(`${base}/api/events/following/${fol.follow.id}/seen`, { method: 'POST' });
-    const after = await (await fetch(`${base}/api/events/following`)).json();
-    assert.equal(after.totalUnseen, 0);
+    const status1 = await (await fetch(`${base}/api/events/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ follows: [myFollow] }) })).json();
+    assert.equal(status1.totalUnseen, 1);
+    assert.equal(status1.follows[0].newArticles[0].id, 'art_t3');
+    myFollow.knownArticleIds = status1.follows[0].memberIds;
+    const status2 = await (await fetch(`${base}/api/events/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ follows: [myFollow] }) })).json();
+    assert.equal(status2.totalUnseen, 0);
 
-    const sub = await (await fetch(`${base}/api/push/subscribe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: { endpoint: 'https://example.com/push/1', keys: { p256dh: 'x', auth: 'y' } } }) })).json();
+    const sub = await (await fetch(`${base}/api/push/subscribe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: { endpoint: 'https://example.com/push/1', keys: { p256dh: 'x', auth: 'y' } }, follows: [myFollow] }) })).json();
     assert.equal(sub.ok, true);
   } finally {
     server.close();
