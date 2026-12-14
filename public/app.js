@@ -1266,20 +1266,34 @@ function openOverlay(metaText, html) {
   document.body.style.overflow = 'hidden';
 }
 
-function closeOverlay() {
+function hideOverlay() {
   document.getElementById('overlayBackdrop').classList.add('hidden');
   document.body.style.overflow = '';
+  document.title = '澄訊 CHENG NEWS｜台灣公共利益新聞入口';
+}
+
+function closeOverlay() {
+  if (state.overlayPushed) {
+    state.overlayPushed = false;
+    history.back(); // hashchange handler hides the overlay
+    return;
+  }
+  hideOverlay();
   if (window.location.hash.startsWith('#/article/')) {
     history.replaceState(null, '', window.location.pathname + window.location.search);
-    document.title = '澄訊 CHENG NEWS｜台灣公共利益新聞入口';
   }
 }
 
-async function openArticleDetail(articleId) {
+async function openArticleDetail(articleId, { push = true } = {}) {
   openOverlay('載入事件詳情...', '<div class="loading-box">正在載入報導詳情與跨媒體對照...</div>');
   try {
     const { article: a, journalist: j, clusterArticles } = await api(`/api/articles/${articleId}`);
-    history.replaceState(null, '', `#/article/${a.id}`);
+    if (push) {
+      history.pushState(null, '', `#/article/${a.id}`);
+      state.overlayPushed = true;
+    } else {
+      history.replaceState(null, '', `#/article/${a.id}`);
+    }
     document.title = `${a.calmTitle}｜澄訊 CHENG NEWS`;
     const isFollowed = j && state.followedJournalists.has(j.id);
     const isSaved = state.bookmarkedArticles.has(a.id);
@@ -1805,8 +1819,19 @@ async function init() {
   // Deep link: /#/article/<id> (from shared /a/<id> pages)
   const articleHash = window.location.hash.match(/^#\/article\/(.+)$/);
   if (articleHash) {
-    openArticleDetail(articleHash[1]);
+    openArticleDetail(articleHash[1], { push: false });
   }
+
+  // Browser back/forward: keep overlay in sync with the hash
+  window.addEventListener('hashchange', () => {
+    const m = window.location.hash.match(/^#\/article\/(.+)$/);
+    if (m) {
+      openArticleDetail(m[1], { push: false });
+    } else {
+      state.overlayPushed = false;
+      hideOverlay();
+    }
+  });
 }
 
 init().catch(err => {
