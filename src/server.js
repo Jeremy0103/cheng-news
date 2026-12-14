@@ -359,6 +359,7 @@ export function createApp(customDb = null) {
     const newArticles = members.filter(m => !known.has(m.id)).map(m => ({ id: m.id, title: m.calm_title, outlet: m.outlet, spectrumLabel: m.spectrum_label, publishedAt: m.published_at, imageUrl: m.image_url || '' }));
     return {
       key: follow.key || follow.id || (cluster ? cluster.id : ''),
+      matched: Boolean(cluster),
       clusterId: cluster ? cluster.id : (follow.clusterId || follow.cluster_id || ''),
       title: cluster ? cluster.canonical_title : (follow.title || follow.canonical_title || ''),
       category: cluster ? cluster.category : (follow.category || ''),
