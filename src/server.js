@@ -169,13 +169,16 @@ export function createApp(customDb = null) {
 
     // Title-restoration demo: a real intercepted sensational headline, restored by the same rules
     let demoExample = null;
-    const noiseRows = db.prepare('SELECT original_title, outlet FROM filtered_noise ORDER BY filtered_at DESC LIMIT 40').all();
+    const noiseRows = db.prepare('SELECT original_title, outlet FROM filtered_noise ORDER BY filtered_at DESC LIMIT 120').all();
     for (const n of noiseRows) {
       if (!n.original_title || n.original_title.length < 12) continue;
       const { calmTitle, clickbaitTags } = desensationalizeTitle(n.original_title, '');
-      if (clickbaitTags.length > 0 && calmTitle !== n.original_title && calmTitle.length >= 8) {
+      if (clickbaitTags.length >= 2 && calmTitle !== n.original_title && calmTitle.length >= 8) {
         demoExample = { originalTitle: n.original_title, calmTitle, tags: clickbaitTags, outlet: n.outlet };
         break;
+      }
+      if (!demoExample && clickbaitTags.length > 0 && calmTitle !== n.original_title && calmTitle.length >= 8) {
+        demoExample = { originalTitle: n.original_title, calmTitle, tags: clickbaitTags, outlet: n.outlet };
       }
     }
 
