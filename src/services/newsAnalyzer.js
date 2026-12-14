@@ -270,7 +270,7 @@ export function classifyCategory(title = '', summary = '', categories = [], defa
     // unless the title itself carries strong politics/policy signals.
     const titleIncident = /偷拍|吸金|詐騙|車禍|自撞|翻覆|命案|火警|槍擊|拒檢|電擊|聲押|羈押|通緝|竊盜|酒駕|肇逃|鬥毆|休診|捲款|圍毆|毆打|走私|吸安|染毒|墜樓|墜谷|墜機|落海|身亡|縱火|搶劫|起訴|逮捕|破獲|竊案|攔截|查緝|非法|警匪|擒獲/.test(title);
     const strongPoliticsTitle = /立法院|立委|總統|選舉|國防部|教召|民進黨|國民黨|民眾黨|修法|法案|預算|政策|外交部|雙城論壇/.test(title);
-    if (titleIncident && !strongPoliticsTitle && !/防詐|反詐|防制詐騙|桌遊|宣導|破解詐騙|詐騙防制/.test(title)) return 'society';
+    if (titleIncident && !strongPoliticsTitle && !/防詐|反詐|防制詐騙|桌遊|宣導|破解詐騙|詐騙防制|晶片|半導體|伺服器|出口管制/.test(title)) return 'society';
   }
 
   // High-precision title overrides for common misplacements (ordered).
@@ -279,7 +279,7 @@ export function classifyCategory(title = '', summary = '', categories = [], defa
   if (/戰爭|停火|和平協議|軍援|制裁|核武|飛彈/.test(title) && /烏克蘭|俄|以色列|加薩|台海|軍演|北約|歐盟|美國|日本|伊朗|北韓/.test(title)) return 'world';
   if (/樂團|演唱會|音樂會|演奏會|歌劇|舞台劇|影展|書展|特展|聯展|個展|美術館|博物館|故宮|書法|繪本|文學獎|電影|影集|專輯|歌手|舞團|劇團|合唱團|交響|巡演|演出|放映|開演|首演|燈會|燈季|火舞|音樂祭|美食祭|藝術節|兩廳院|文化交流|咖啡廳|流浪貓|流浪狗|動物園|耶誕城|新聞獎|銅管樂團|民謠|詩寫|微短劇|短劇|紙風車|藝術工程|專訪|勵志|硬舉|挑戰自我|人生故事|抗癌|續命|製作人|購物熱潮|多巴胺|遊戲|電玩|Switch|PS5|Xbox|文史|褒揚/.test(title)) return 'culture';
   if (/教召|國防部|顧立雄|國防政策|國防預算|國防安全|國防自主|軍艦|戰機|F-16|後備軍人|動員|兵役|軍購|共諜|統戰|國安|情報|演習|無人機標案|民進黨|國民黨|民眾黨|立法院|立委|內閣|小內閣|總統|市長|縣長|選舉|候選人|罷免|公投|外交部|雙城論壇|台辦|全民安全包|經費|預算|勞權|勞動部|勞工|勞教|修法|法案|三讀|公聽會|投票箱|民調|投票/.test(title)) return 'politics';
-  if (/《[^》]{2,30}》/.test(title) && !/戰爭|政治|自決|道德|正義|憲法|法律|總統|選舉/.test(title)) return 'culture';
+  if (/《[^》]{2,30}》/.test(title) && !/戰爭|政治|自決|道德|正義|憲法|法律|總統|選舉|AI|科技|晶片|半導體|全球洞察|經濟|金融|股市/.test(title)) return 'culture';
   if (/賓士|BMW|Mazda|豐田|TOYOTA|本田|HONDA|日產|福特|休旅|MPV|SUV|油電|電動車|新車|改款|車展|接單|車價|台股|美股|股價|漲停|跌停|盤中|開盤|收盤|指數|期貨|升息|降息|央行|關稅|房市|房價|財報|營收|投顧|法人|聯準會|目標價|市占率|市占|族群|類股|綠海|這檔|逆勢上漲/.test(title)) return 'finance';
   if (/人工智慧|ChatGPT|Gemini|OpenAI|輝達|NVIDIA|半導體|晶片|量子|機器人|圖像模型|大模型|資安|駭客|Google.*模型|AI模型|生成式|天文|望遠鏡|宇宙|黑洞/.test(title)) return 'tech';
   if (/攔截|查緝|走私|起訴|逮捕|破獲|竊案|非法/.test(title)) return 'society';
