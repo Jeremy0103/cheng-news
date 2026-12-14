@@ -1023,7 +1023,7 @@ async function renderHomeOrCategory(catId) {
             <div style="display:flex;gap:6px;">
               <button class="btn btn-sm" data-jump-tab="sports">國內外體育</button>
               <button class="btn btn-sm" data-jump-tab="culture">藝文與流行</button>
-              <button class="btn btn-sm" data-jump-tab="local">在地暖心故事</button>
+              <button class="btn btn-sm" data-jump-tab="local">地方與人文</button>
             </div>
           </div>
           <div class="articles-grid">
