@@ -157,6 +157,27 @@ export function initSchema(db) {
       day TEXT PRIMARY KEY,
       call_count INTEGER NOT NULL DEFAULT 0
     );
+
+    CREATE TABLE IF NOT EXISTS event_follows (
+      id TEXT PRIMARY KEY,
+      cluster_id TEXT NOT NULL DEFAULT '',
+      canonical_title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '',
+      known_article_ids TEXT NOT NULL DEFAULT '[]',
+      followed_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      endpoint TEXT PRIMARY KEY,
+      subscription_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS pushed_events (
+      cluster_key TEXT PRIMARY KEY,
+      pushed_at TEXT NOT NULL
+    );
   `);
 
   // Migration for existing databases: article cover image URL
