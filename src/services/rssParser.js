@@ -264,8 +264,9 @@ export async function fetchFeed(source, timeoutMs = 8000) {
     const res = await fetch(source.url, {
       signal: ctrl.signal,
       headers: {
-        'User-Agent': 'ChengNews/1.0 (+https://chengnews.local; Public-Interest News Aggregator)',
-        'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*'
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
+        'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8'
       }
     });
     if (!res.ok) {
