@@ -91,12 +91,12 @@ test('Category classifier routes education, sports, culture, and local warm stor
 
 test('Category classifier regression: 2026-12-14 misplacement audit cases', () => {
   const cases = [
-    ['獨／台中平價義大利麵「養機場」一中店1月停業！網友：青春的回憶', 'local'],
+    ['獨／台中平價義大利麵「養機場」一中店1月停業！網友：青春的回憶', 'consumer'],
     ['教召改1年14天挨批評擾民 民進黨團呼籲國防部完善補償機制', 'politics'],
     ['高鐵椅背「長出小蘑菇」！韓國旅客問用途 官方揭密了', 'env'],
-    ['台灣賓士「改款新7人座休旅」暖身登台！接單資訊搶先曝光', 'finance'],
+    ['台灣賓士「改款新7人座休旅」暖身登台！接單資訊搶先曝光', 'consumer'],
     ['霹靂舞世錦賽巔峰對決 舞林高手施展舞技', 'sports'],
-    ['「Mazda 5經典MPV」傳復活回歸！共享CX-5最新油電動力', 'finance'],
+    ['「Mazda 5經典MPV」傳復活回歸！共享CX-5最新油電動力', 'consumer'],
     ['動物咖啡廳商機大 日首度啟動全國調查', 'culture'],
     ['首爾梨泰院都更區 數百流浪貓陷生存危機', 'culture'],
     ['美股啟動每週五天 每天23小時全天交易', 'finance'],
@@ -153,13 +153,39 @@ test('Category classifier regression: 2026-12-14 misplacement audit cases', () =
   assert.equal(classifyCategory('PCB族群遇亂流 雙雄墜落綠海！「這檔」逆勢上漲獨撐大局', '', [], 'env', ''), 'finance');
   assert.equal(classifyCategory('53歲科技業科長疑被裁員 墜22樓身亡', '', [], 'env', ''), 'society');
   assert.equal(evaluateNoiseFilter('子瑜光顧台南早午餐店！店家曬合照公開菜單 她的伴手禮也曝光', '').isNoise, true);
+  // Original source section (RSS tags / article:section) outranks keyword scoring
+  assert.equal(classifyCategory('某則標題看不出分類的新聞', '', [], 'env', '', '政治'), 'politics');
+  assert.equal(classifyCategory('某則標題看不出分類的新聞', '', ['社會', '監察院'], 'env', ''), 'society');
+  assert.equal(classifyCategory('某則標題看不出分類的新聞', '', [], 'env', '', '全球'), 'world');
+  assert.equal(classifyCategory('某則標題看不出分類的新聞', '', [], 'env', '', '科技创新'), 'tech');
+  assert.equal(classifyCategory('日本超商結完帳「又被要求付錢」！旅遊達人曝1關鍵', '', [], 'env', '', '生活'), 'consumer');
+  // Strong title signals and incidents still beat the source section
+  assert.equal(classifyCategory('霹靂舞世錦賽巔峰對決 舞林高手施展舞技', '', [], 'env', '', '生活'), 'sports');
+  assert.equal(classifyCategory('旗山里長當選人遭圍毆，嫌犯1至5萬交保', '', [], 'env', '', '地方'), 'society');
+  // Round: source-section edge cases from the local ingestion audit
+  assert.equal(classifyCategory('薩爾瓦多出兵海地：武力清剿之外，台灣如何成為美國西半球戰略關鍵拼圖？', '', ['拉美', '邦交國', '區域代理人'], 'env', ''), 'world');
+  assert.equal(classifyCategory('萬里長城悄悄下沉！一座瞭望塔降逾5公分 地下採煤釀坍塌危機', '', [], 'env', '', '大陸'), 'world');
+  assert.equal(classifyCategory('蘋果明年新品大爆發 iPhone 18領軍 平價機種最遲3月先上陣', '', [], 'env', '', '全球'), 'tech');
+  assert.equal(classifyCategory('林昀儒、鄭怡靜惜敗中國對手 WTT香港年終總決賽收下亞軍', '', [], 'env', '', '文教科技'), 'sports');
+  assert.equal(classifyCategory('臉書徵才騙馬男來台當車手 「幕後黑手」二審判無罪', '', [], 'env', '', 'Kaohsiung'), 'society');
+  assert.equal(classifyCategory('張忠謀示警台灣缺電 盧秀燕指是事實希望政府正視', '', [], 'env', '', 'Taichung'), 'env');
+  assert.equal(classifyCategory('藏壽司攜手《超人力霸王》 21款限定扭蛋搶客', '', [], 'env', '', 'business'), 'consumer');
+  assert.equal(classifyCategory('高雄國際姊妹校6年增近1倍 歐美紐澳大增40校', '', [], 'env', '', 'Kaohsiung'), 'education');
+  assert.equal(classifyCategory('泰晤士報：英國考慮看齊歐盟，大幅提高中國汽車進口關稅', '', [], 'env', ''), 'finance');
+  // Gossip stays noise even when the source files it under entertainment
+  assert.equal(evaluateNoiseFilter('爆約會「大11歲日男星」！21歲乃木坂46成員急道歉', '').isNoise, true);
   assert.equal(evaluateNoiseFilter('神秘人砸120萬買下Dior外套回贈！網瘋猜老公出手 賈永婕回應了', '').isNoise, true);
   assert.equal(evaluateNoiseFilter('2027轉型年來了！命理師示警「3種人」恐被市場淘汰', '').isNoise, true);
   // Idol dating gossip and promos are noise, not world/culture news
   assert.equal(evaluateNoiseFilter('爆約會「大11歲日男星」！21歲乃木坂46成員急道歉：將暫停工作', '').isNoise, true);
   assert.equal(evaluateNoiseFilter('男友生日當天缺席粉絲活動！人氣女團成員爆熱戀大10歲男星 下場曝光', '').isNoise, true);
   assert.equal(evaluateNoiseFilter('「最正美女老師」被爆腳踏兩條船 莊敬高職：楊師教學認真', '').isNoise, true);
-  assert.equal(evaluateNoiseFilter('連鎖咖啡買1送1！星冰樂免費多一杯 熱飲下殺5折', '').isNoise, true);
+  // Promotions now route to the consumer category instead of noise
+  assert.equal(evaluateNoiseFilter('連鎖咖啡買1送1！星冰樂免費多一杯 熱飲下殺5折', '').isNoise, false);
+  assert.equal(classifyCategory('連鎖咖啡買1送1！星冰樂免費多一杯 熱飲下殺5折', '', [], 'env', ''), 'consumer');
+  assert.equal(classifyCategory('房市交易量縮 預售屋推案量創三年新低', '', [], 'env', ''), 'consumer');
+  assert.equal(classifyCategory('學者看央行17日升息半碼機率高 房市管制維持審慎基調', '', [], 'env', ''), 'finance');
+  assert.equal(evaluateNoiseFilter('本周運勢大公開 星座財運爆棚', '').isNoise, true);
 });
 
 test('De-clickbaiter strips sensational prefixes/emotion words and tags techniques', () => {
