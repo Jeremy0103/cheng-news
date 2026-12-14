@@ -1,5 +1,5 @@
 const CACHE_NAME = 'cheng-news-v1';
-const SHELL = ['/', '/index.html', '/styles.css?v=20261214-7', '/app.js?v=20261214-7', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/og-default.png'];
+const SHELL = ['/', '/index.html', '/styles.css?v=20261214-8', '/app.js?v=20261214-8', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/og-default.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(

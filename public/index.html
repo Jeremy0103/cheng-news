@@ -22,7 +22,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="澄訊" />
-  <link rel="stylesheet" href="/styles.css?v=20261214-7" />
+  <link rel="stylesheet" href="/styles.css?v=20261214-8" />
 </head>
 <body>
   <header class="site-header">
@@ -38,6 +38,8 @@
         </div>
         <div class="utility-right">
           <button id="btnEventBell" class="text-link" title="我追蹤的事件">追蹤事件 <span id="eventBellBadge" class="bell-badge" style="display:none;">0</span></button>
+          <span class="sep">|</span>
+          <button id="btnSyncPanel" class="text-link" title="跨裝置同步追蹤名單">跨裝置同步</button>
           <span class="sep">|</span>
           <button id="btnInstallApp" class="text-link" style="display:none;" title="將澄訊加入主畫面">安裝 App</button>
           <span class="sep">|</span>
@@ -147,6 +149,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/app.js?v=20261214-7"></script>
+  <script type="module" src="/app.js?v=20261214-8"></script>
 </body>
 </html>

@@ -61,8 +61,234 @@ const state = {
   followedClusterIds: new Set(),
   unseenTotal: 0,
   pushState: 'unknown',
-  theme: localStorage.getItem('cheng_theme') || 'light'
+  theme: localStorage.getItem('cheng_theme') || 'light',
+  syncEvents: [],
+  syncStatus: 'local',
+  syncLastAt: 0
 };
+
+// =========================================================================
+// CROSS-DEVICE SYNC (sync code → Cloudflare KV store)
+// The code is the key: lists are stored under SHA-256(code) in the
+// cheng-sync Worker. The raw code never leaves the device except in the
+// user's own sync link.
+// =========================================================================
+const SYNC_BASE = 'https://cheng-sync.tongki-id.workers.dev';
+const SYNC_CODE_KEY = 'cheng_sync_code';
+const SYNC_DATA_KEY = 'cheng_sync_data';
+const SYNC_MIGRATED_KEY = 'cheng_sync_migrated';
+
+function emptySyncData() {
+  return { version: 1, journalists: [], events: [], bookmarks: [], removed: { journalists: {}, events: {}, bookmarks: {} } };
+}
+
+let syncData = emptySyncData();
+try {
+  const cached = JSON.parse(localStorage.getItem(SYNC_DATA_KEY) || 'null');
+  if (cached && cached.version === 1) syncData = cached;
+} catch { /* fresh start */ }
+
+function getSyncCode() {
+  return localStorage.getItem(SYNC_CODE_KEY) || '';
+}
+
+function normalizeSyncCode(code) {
+  return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function formatSyncCode(code) {
+  const n = normalizeSyncCode(code);
+  return n.replace(/(.{4})(?=.)/g, '$1-');
+}
+
+function generateSyncCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map(b => alphabet[b % alphabet.length]).join('');
+}
+
+async function syncKeyFor(code) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`cheng-news:${normalizeSyncCode(code)}`));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function mergeSyncData(a, b) {
+  const out = emptySyncData();
+  const mergeList = (la, lb, removed, keyOf) => {
+    const map = new Map();
+    for (const item of [...(la || []), ...(lb || [])]) {
+      const k = keyOf(item);
+      const prev = map.get(k);
+      if (!prev || (item.at || item.followedAt || 0) >= (prev.at || prev.followedAt || 0)) map.set(k, item);
+    }
+    return [...map.entries()]
+      .filter(([k, item]) => !(removed[k] && removed[k] >= (item.at || item.followedAt || 0)))
+      .map(([, item]) => item);
+  };
+  for (const coll of ['journalists', 'events', 'bookmarks']) {
+    out.removed[coll] = { ...(a.removed?.[coll] || {}) };
+    for (const [k, ts] of Object.entries(b.removed?.[coll] || {})) {
+      out.removed[coll][k] = Math.max(out.removed[coll][k] || 0, ts);
+    }
+  }
+  out.journalists = mergeList(a.journalists, b.journalists, out.removed.journalists, i => i.id);
+  out.bookmarks = mergeList(a.bookmarks, b.bookmarks, out.removed.bookmarks, i => i.id);
+  out.events = mergeList(a.events, b.events, out.removed.events, i => i.key);
+  return out;
+}
+
+function applySyncToState() {
+  state.followedJournalists = new Set(syncData.journalists.map(j => j.id));
+  state.bookmarkedArticles = new Set(syncData.bookmarks.map(b => b.id));
+  state.syncEvents = syncData.events;
+  state.followedClusterIds = new Set(syncData.events.map(e => e.clusterId).filter(Boolean));
+  const fb = document.getElementById('followedCountBadge');
+  if (fb) fb.textContent = state.followedJournalists.size;
+  const sb = document.getElementById('savedCountBadge');
+  if (sb) sb.textContent = state.bookmarkedArticles.size;
+}
+
+function saveSyncLocal() {
+  localStorage.setItem(SYNC_DATA_KEY, JSON.stringify(syncData));
+  applySyncToState();
+}
+
+let syncPushTimer = null;
+function scheduleSyncPush() {
+  saveSyncLocal();
+  if (!getSyncCode()) return;
+  clearTimeout(syncPushTimer);
+  syncPushTimer = setTimeout(pushSync, 800);
+}
+
+async function pushSync() {
+  const code = getSyncCode();
+  if (!code) return;
+  try {
+    const key = await syncKeyFor(code);
+    const res = await fetch(`${SYNC_BASE}/v1/${key}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(syncData)
+    });
+    if (res.ok) {
+      state.syncStatus = 'synced';
+      state.syncLastAt = Date.now();
+    } else {
+      state.syncStatus = 'error';
+    }
+  } catch {
+    state.syncStatus = 'error';
+  }
+}
+
+async function pullSync() {
+  const code = getSyncCode();
+  if (!code) return false;
+  try {
+    const key = await syncKeyFor(code);
+    const res = await fetch(`${SYNC_BASE}/v1/${key}`);
+    if (!res.ok) { state.syncStatus = 'error'; return false; }
+    const body = await res.json();
+    if (body.found && body.data) {
+      syncData = mergeSyncData(syncData, body.data);
+      saveSyncLocal();
+      state.syncStatus = 'synced';
+      state.syncLastAt = Date.now();
+      return true;
+    }
+    state.syncStatus = 'synced';
+    state.syncLastAt = Date.now();
+    return false;
+  } catch {
+    state.syncStatus = 'error';
+    return false;
+  }
+}
+
+async function refreshPushFollows() {
+  try {
+    if (!('serviceWorker' in navigator)) return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON(), follows: state.syncEvents }) });
+  } catch { /* non-critical */ }
+}
+
+function mutateSync(mutator) {
+  mutator(syncData);
+  scheduleSyncPush();
+  refreshPushFollows();
+}
+
+function openSyncPanel() {
+  const code = getSyncCode();
+  const statusText = !code
+    ? '尚未設定同步碼：目前名單只存在這台裝置。'
+    : state.syncStatus === 'synced'
+      ? `已同步${state.syncLastAt ? `（${formatRelativeTime(new Date(state.syncLastAt).toISOString())}）` : ''}`
+      : '同步連線異常，名單仍保存在這台裝置，稍後會自動重試。';
+  const html = `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <p style="font-size:14px;line-height:1.7;">同步碼讓你的追蹤事件、追蹤記者與稍後讀名單在不同裝置間自動同步，不需要註冊帳號。同步碼就是鑰匙，請妥善保存，不要公開分享。</p>
+      <div class="time-label" style="font-size:13px;">狀態：${escapeHtml(statusText)}</div>
+      ${code ? `
+        <div>
+          <div class="time-label" style="font-size:12px;margin-bottom:6px;">你的同步碼</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <code id="syncCodeText" style="font-size:17px;letter-spacing:1px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;">${escapeHtml(formatSyncCode(code))}</code>
+            <button class="btn btn-sm" id="btnCopySyncCode">複製同步碼</button>
+            <button class="btn btn-sm" id="btnCopySyncLink">複製同步連結</button>
+          </div>
+          <div class="time-label" style="font-size:12px;margin-top:6px;">在另一台裝置打開同步連結，或在下方輸入同步碼，名單就會接上。</div>
+        </div>
+      ` : `
+        <button class="btn btn-primary" id="btnCreateSyncCode">產生同步碼並開始同步</button>
+      `}
+      <div>
+        <div class="time-label" style="font-size:12px;margin-bottom:6px;">已經有同步碼？在此輸入連結這台裝置</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="syncCodeInput" class="text-input" style="flex:1;min-width:180px;" placeholder="例如 AB3D-EF5G-HJ7K-MN9P" autocomplete="off" />
+          <button class="btn" id="btnLinkSyncCode">連結同步碼</button>
+        </div>
+      </div>
+      ${code ? '<button class="btn btn-sm" id="btnResetSyncCode" style="align-self:flex-start;">換一組新同步碼（舊碼立即失效）</button>' : ''}
+    </div>`;
+  openOverlay('跨裝置同步', html);
+
+  const copyText = async (text, okMsg) => {
+    try { await navigator.clipboard.writeText(text); showToast(okMsg); }
+    catch { showToast('複製失敗，請手動選取文字複製'); }
+  };
+  document.getElementById('btnCopySyncCode')?.addEventListener('click', () => copyText(formatSyncCode(getSyncCode()), '同步碼已複製'));
+  document.getElementById('btnCopySyncLink')?.addEventListener('click', () => copyText(`${location.origin}${location.pathname}?sync=${normalizeSyncCode(getSyncCode())}`, '同步連結已複製'));
+  document.getElementById('btnCreateSyncCode')?.addEventListener('click', async () => {
+    localStorage.setItem(SYNC_CODE_KEY, generateSyncCode());
+    await pushSync();
+    showToast('同步碼已建立，名單開始同步');
+    openSyncPanel();
+  });
+  document.getElementById('btnLinkSyncCode')?.addEventListener('click', async () => {
+    const input = document.getElementById('syncCodeInput');
+    const code2 = normalizeSyncCode(input?.value || '');
+    if (code2.length < 12) { showToast('同步碼格式不正確，請確認後再試'); return; }
+    localStorage.setItem(SYNC_CODE_KEY, code2);
+    await pullSync();
+    await pushSync();
+    await refreshEventFollows();
+    showToast('已連結同步碼，名單同步完成');
+    renderCurrentView();
+    openSyncPanel();
+  });
+  document.getElementById('btnResetSyncCode')?.addEventListener('click', async () => {
+    localStorage.setItem(SYNC_CODE_KEY, generateSyncCode());
+    await pushSync();
+    showToast('已換新同步碼，請在其他裝置重新輸入');
+    openSyncPanel();
+  });
+}
 
 // =========================================================================
 // UTILITIES
@@ -167,8 +393,19 @@ function buildRadarSVG(metrics) {
 async function loadMeta() {
   const data = await api('/api/meta');
   state.categories = data.categories;
-  state.followedJournalists = new Set(data.followedJournalists || []);
-  state.bookmarkedArticles = new Set(data.bookmarkedArticles || []);
+  // One-time migration: seed the sync store from the legacy server-side lists.
+  if (!localStorage.getItem(SYNC_MIGRATED_KEY)) {
+    const now = Date.now();
+    const legacy = emptySyncData();
+    legacy.journalists = (data.followedJournalists || []).map(id => ({ id, at: now }));
+    legacy.bookmarks = (data.bookmarkedArticles || []).map(id => ({ id, at: now }));
+    legacy.events = (data.legacyEventFollows || []).map(e => ({ ...e, followedAt: e.followedAt || now }));
+    syncData = mergeSyncData(syncData, legacy);
+    localStorage.setItem(SYNC_MIGRATED_KEY, '1');
+    saveSyncLocal();
+    if (getSyncCode()) scheduleSyncPush();
+  }
+  applySyncToState();
   state.metaStats = data.stats;
   state.sourcesCount = data.sourcesCount;
   state.demoExample = data.demoExample || null;
@@ -619,9 +856,9 @@ function bindPromoResultEvents(r) {
 
 async function refreshEventFollows() {
   try {
-    const res = await api('/api/events/following');
+    const res = await api('/api/events/status', { method: 'POST', body: JSON.stringify({ follows: state.syncEvents }) });
     state.eventFollows = res.follows || [];
-    state.followedClusterIds = new Set(state.eventFollows.map(f => f.clusterId).filter(Boolean));
+    state.followedClusterIds = new Set(state.syncEvents.map(f => f.clusterId).filter(Boolean));
     state.unseenTotal = res.totalUnseen || 0;
     const badge = document.getElementById('eventBellBadge');
     if (badge) {
@@ -632,12 +869,25 @@ async function refreshEventFollows() {
 }
 
 async function toggleEventFollow(clusterId) {
-  const existing = state.eventFollows.find(f => f.clusterId === clusterId);
+  const existing = state.syncEvents.find(f => f.clusterId === clusterId);
   if (existing) {
-    await api(`/api/events/following/${existing.id}`, { method: 'DELETE' });
+    mutateSync(d => {
+      d.events = d.events.filter(e => e.key !== existing.key);
+      d.removed.events[existing.key] = Date.now();
+    });
     showToast('已取消追蹤這件事');
   } else {
-    await api('/api/events/follow', { method: 'POST', body: JSON.stringify({ clusterId }) });
+    const info = await api(`/api/events/cluster/${clusterId}`);
+    mutateSync(d => {
+      d.events.push({
+        key: info.clusterId,
+        clusterId: info.clusterId,
+        title: info.title,
+        knownArticleIds: info.memberIds || [],
+        followedAt: Date.now()
+      });
+      delete d.removed.events[info.clusterId];
+    });
     showToast('已追蹤這件事，有新報導時會通知你');
   }
   await refreshEventFollows();
@@ -652,14 +902,14 @@ function openEventFollowsPanel() {
         <div class="card" style="padding:14px;">
           <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
             <strong class="serif" style="font-size:15px;">${escapeHtml(f.title)}</strong>
-            <button class="btn btn-sm" data-unfollow-event="${f.id}">取消追蹤</button>
+            <button class="btn btn-sm" data-unfollow-event="${f.key}">取消追蹤</button>
           </div>
           <div class="time-label" style="font-size:12px;margin:4px 0;">${f.outletCount} 家媒體・${f.spectrumCount} 種立場・共 ${f.memberCount} 篇</div>
           ${f.newArticles.length ? `
             <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
               <span class="badge badge-error">新進展 ${f.newArticles.length} 篇</span>
               ${f.newArticles.map(a => `
-                <button class="service-item" data-follow-article="${a.id}" data-follow-id="${f.id}">
+                <button class="service-item" data-follow-article="${a.id}" data-follow-id="${f.key}">
                   ${escapeHtml(a.title)}<span class="time-label">（${escapeHtml(a.outlet)}・${formatRelativeTime(a.publishedAt)}）</span>
                 </button>
               `).join('')}
@@ -678,7 +928,11 @@ function openEventFollowsPanel() {
   openOverlay('我追蹤的事件', html);
   document.querySelectorAll('[data-unfollow-event]').forEach(el => {
     el.addEventListener('click', async () => {
-      await api(`/api/events/following/${el.dataset.unfollowEvent}`, { method: 'DELETE' });
+      const key = el.dataset.unfollowEvent;
+      mutateSync(d => {
+        d.events = d.events.filter(e => e.key !== key);
+        d.removed.events[key] = Date.now();
+      });
       await refreshEventFollows();
       openEventFollowsPanel();
     });
@@ -686,8 +940,18 @@ function openEventFollowsPanel() {
   document.querySelectorAll('[data-follow-article]').forEach(el => {
     el.addEventListener('click', async () => {
       const articleId = el.dataset.followArticle;
-      const followId = el.dataset.followId;
-      await api(`/api/events/following/${followId}/seen`, { method: 'POST' }).catch(() => {});
+      const followKey = el.dataset.followId;
+      const view = state.eventFollows.find(f => f.key === followKey);
+      if (view) {
+        mutateSync(d => {
+          const ev = d.events.find(e => e.key === followKey);
+          if (ev) {
+            ev.knownArticleIds = view.memberIds || ev.knownArticleIds;
+            ev.clusterId = view.clusterId || ev.clusterId;
+            ev.title = view.title || ev.title;
+          }
+        });
+      }
       await refreshEventFollows();
       openArticleDetail(articleId);
     });
@@ -727,7 +991,7 @@ async function togglePush() {
         return;
       }
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
-      await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
+      await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON(), follows: state.syncEvents }) });
       state.pushState = 'on';
       showToast('推播已開啟：追蹤事件有新進展、重大公共事件時會通知你');
     }
@@ -745,6 +1009,7 @@ async function renderHomeOrCategory(catId) {
     category: catId,
     onlyTopJournalists: state.onlyTopJournalists ? '1' : '0',
     onlyFollowed: state.onlyFollowed ? '1' : '0',
+    followedIds: state.onlyFollowed ? [...state.followedJournalists].join(',') : '',
     q: state.searchQuery,
     sort: state.sortMode,
     limit: catId === 'home' ? '60' : '48'
@@ -1092,7 +1357,7 @@ async function renderWeeklyView() {
   const main = document.getElementById('appMain');
   main.innerHTML = '<div class="loading-box">正在載入 AI 每週優質專題精選...</div>';
 
-  const data = await api(`/api/weekly?onlySaved=${state.weeklyOnlySaved ? '1' : '0'}`);
+  const data = await api(`/api/weekly?onlySaved=${state.weeklyOnlySaved ? '1' : '0'}&savedIds=${state.weeklyOnlySaved ? [...state.bookmarkedArticles].join(',') : ''}`);
   const items = data.items || [];
 
   let html = `
@@ -1991,20 +2256,30 @@ async function openJournalistDetail(jId) {
 // =========================================================================
 async function toggleFollow(jId) {
   const isFollowed = state.followedJournalists.has(jId);
-  const method = isFollowed ? 'DELETE' : 'POST';
-  const res = await api(`/api/journalists/${jId}/follow`, { method });
-  state.followedJournalists = new Set(res.followedJournalists);
-  document.getElementById('followedCountBadge').textContent = state.followedJournalists.size;
+  mutateSync(d => {
+    if (isFollowed) {
+      d.journalists = d.journalists.filter(j => j.id !== jId);
+      d.removed.journalists[jId] = Date.now();
+    } else {
+      d.journalists.push({ id: jId, at: Date.now() });
+      delete d.removed.journalists[jId];
+    }
+  });
   showToast(isFollowed ? '已取消追蹤此記者' : '已追蹤此記者（可從上方「追蹤記者」檢視專屬報導流）');
   renderCurrentView();
 }
 
 async function toggleBookmark(articleId) {
   const isSaved = state.bookmarkedArticles.has(articleId);
-  const method = isSaved ? 'DELETE' : 'POST';
-  const res = await api(`/api/bookmarks/${articleId}`, { method });
-  state.bookmarkedArticles = new Set(res.bookmarkedArticles);
-  document.getElementById('savedCountBadge').textContent = state.bookmarkedArticles.size;
+  mutateSync(d => {
+    if (isSaved) {
+      d.bookmarks = d.bookmarks.filter(b => b.id !== articleId);
+      d.removed.bookmarks[articleId] = Date.now();
+    } else {
+      d.bookmarks.push({ id: articleId, at: Date.now() });
+      delete d.removed.bookmarks[articleId];
+    }
+  });
   showToast(isSaved ? '已從稍後讀移除' : '已收錄至「稍後讀」週末閱讀清單');
   renderCurrentView();
 }
@@ -2159,6 +2434,25 @@ function renderCurrentView() {
 async function init() {
   applyTheme();
 
+  // Sync link (?sync=CODE): adopt the code, pull, then strip it from the URL.
+  const syncParam = new URLSearchParams(location.search).get('sync');
+  if (syncParam && normalizeSyncCode(syncParam).length >= 12) {
+    localStorage.setItem(SYNC_CODE_KEY, normalizeSyncCode(syncParam));
+    history.replaceState(null, '', location.pathname + location.hash);
+    await pullSync();
+    await pushSync();
+    showToast('已透過同步連結接上你的追蹤名單');
+  } else if (getSyncCode()) {
+    pullSync().then(changed => {
+      if (changed) {
+        refreshEventFollows();
+        renderCurrentView();
+      }
+      refreshPushFollows();
+    });
+  }
+  applySyncToState();
+
   const now = new Date();
   document.getElementById('currentDateText').textContent = now.toLocaleDateString('zh-TW', {
     year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'
@@ -2186,6 +2480,7 @@ async function init() {
   });
 
   document.getElementById('btnEventBell')?.addEventListener('click', openEventFollowsPanel);
+  document.getElementById('btnSyncPanel')?.addEventListener('click', openSyncPanel);
 
   // PWA: service worker + install prompt + push state
   if ('serviceWorker' in navigator) {
