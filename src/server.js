@@ -378,6 +378,16 @@ export function createApp(customDb = null) {
     res.json({ follows: views, totalUnseen: views.reduce((s, v) => s + v.unseenCount, 0) });
   });
 
+  // Validate sync-list references so stale entries (e.g. from testing or
+  // rotated-out articles) can be pruned on the client.
+  app.post('/api/sync/prune', (req, res) => {
+    const journalistIds = Array.isArray(req.body?.journalistIds) ? req.body.journalistIds.slice(0, 200) : [];
+    const articleIds = Array.isArray(req.body?.articleIds) ? req.body.articleIds.slice(0, 200) : [];
+    const validJournalists = journalistIds.filter(id => db.prepare('SELECT 1 FROM journalists WHERE id = ?').get(id));
+    const validArticles = articleIds.filter(id => db.prepare('SELECT 1 FROM articles WHERE id = ?').get(id));
+    res.json({ validJournalists, validArticles });
+  });
+
   // Resolve a cluster's current member ids (used when a follow is created).
   app.get('/api/events/cluster/:clusterId', (req, res) => {
     const cluster = db.prepare('SELECT * FROM event_clusters WHERE id = ?').get(req.params.clusterId);
