@@ -300,3 +300,41 @@ test('Feed supports time sort and article OG page renders meta', async () => {
     server.close();
   }
 });
+
+test('Clustering merges same-event variants via entity grams (union-find)', async () => {
+  const { getDb } = await import('../src/db/database.js');
+  const { rebuildEventClusters } = await import('../src/services/ingestionService.js');
+  const db = getDb(':memory:');
+  const ins = db.prepare(`INSERT INTO articles (id, source_id, outlet, spectrum, spectrum_label, category, original_title, calm_title, summary, url, published_at, fetched_at, overall_quality_score) VALUES (?, 't', ?, 'public', '公共', 'sports', ?, ?, '摘要', ?, '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z', 85)`);
+  ins.run('a1', '中央社', '高志綱讚日本隊意志力堅韌 盼台日交流賽用表現壓迫到極限', '高志綱讚日本隊意志力堅韌 盼台日交流賽用表現壓迫到極限', 'https://example.com/a1');
+  ins.run('a2', '公視新聞', '台日交流賽是否納入旅外大聯盟球員 高志綱：詢問協調中', '台日交流賽是否納入旅外大聯盟球員 高志綱：詢問協調中', 'https://example.com/a2');
+  ins.run('a3', '自由時報', '林昀儒鄭怡靜攜手奪亞軍', '林昀儒鄭怡靜攜手奪亞軍', 'https://example.com/a3');
+  ins.run('a4', '中央社', '林昀儒鄭怡靜不敵中國組合 WTT香港總決賽混雙亞軍作收', '林昀儒鄭怡靜不敵中國組合 WTT香港總決賽混雙亞軍作收', 'https://example.com/a4');
+  ins.run('a5', '中央社', '台股收盤上漲200點', '台股收盤上漲200點', 'https://example.com/a5');
+  const n = rebuildEventClusters(db);
+  assert.ok(n >= 2, `expected >=2 clusters, got ${n}`);
+  const rows = db.prepare('SELECT id, cluster_id FROM articles').all();
+  const byId = Object.fromEntries(rows.map(r => [r.id, r.cluster_id]));
+  assert.ok(byId.a1 && byId.a1 === byId.a2, '台日交流賽 variants should share a cluster');
+  assert.ok(byId.a3 && byId.a3 === byId.a4, 'WTT pair should share a cluster');
+  assert.equal(byId.a5, null, 'unrelated article stays unclustered');
+});
+
+test('Meta demo example restores an intercepted sensational headline', async () => {
+  const { getDb } = await import('../src/db/database.js');
+  const { createApp } = await import('../src/server.js');
+  const db = getDb(':memory:');
+  db.prepare(`INSERT INTO filtered_noise (id, source_id, outlet, original_title, url, reason_category, reason_detail, detected_keywords, filtered_at) VALUES ('n1', 't', '測試媒體', '快訊！夜市烤魷魚200元網友炸鍋 全網怒轟國旅沒救了', 'https://example.com/n1', 'clickbait', 'test', '[]', '2026-12-14T00:00:00Z')`).run();
+  const app = createApp(db);
+  const server = app.listen(0);
+  try {
+    const port = server.address().port;
+    const meta = await (await fetch(`http://127.0.0.1:${port}/api/meta`)).json();
+    assert.ok(meta.demoExample, 'demoExample should exist');
+    assert.ok(meta.demoExample.tags.length > 0);
+    assert.notEqual(meta.demoExample.calmTitle, meta.demoExample.originalTitle);
+    assert.ok(!meta.demoExample.calmTitle.includes('炸鍋'));
+  } finally {
+    server.close();
+  }
+});
