@@ -45,7 +45,8 @@ function whyItMatters(row) {
   if (row.category === 'education') return '與學生、家長與校園政策直接有關';
   if (row.category === 'sports') return '台灣選手與重要賽事的最新進展';
   if (row.category === 'culture') return '藝文活動與流行文化的最新動向';
-  if (row.category === 'local') return '在地社區與人物的真實故事';
+  if (row.category === 'local') return '地方人物、社區與公共事務的現場紀實';
+  if (row.category === 'society') return '涉及公共安全與權益保障的事件進展';
   if (row.category === 'world') return '牽動區域局勢與台灣的對外關係';
   if (row.category === 'tech') return '科技產業與生活應用的最新變化';
   return '值得花三分鐘了解的公共議題';
