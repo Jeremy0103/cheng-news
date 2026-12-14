@@ -1,5 +1,5 @@
 /**
- * 澄訊 CHENG NEWS — 10 大新聞分類定義與 AI 品質過濾紅線
+ * 澄訊 CHENG NEWS — 12 大新聞分類定義與 AI 品質過濾紅線
  */
 export const CATEGORIES = [
   {
@@ -73,6 +73,13 @@ export const CATEGORIES = [
     exclude: '未求證的爆料公社／Threads 轉發「感動萬人」農場文、企業假公益業配、煽情標題黨'
   },
   {
+    id: 'consumer',
+    label: '消費生活',
+    group: 'soft',
+    include: '車市與房市行情、餐飲與零售動態、價格比較與促銷資訊、旅遊消費與生活用品資訊',
+    exclude: '未揭露業配與誇大療效宣傳、販賣焦慮的行銷文、星座命理與博弈內容'
+  },
+  {
     id: 'society',
     label: '社會',
     group: 'hard',
@@ -126,5 +133,9 @@ export const BEAT_WEIGHTS = {
   society: {
     verify: 0.40, title: 0.25, balance: 0.15, publicVal: 0.10, depth: 0.10,
     note: '社會線權重：一手查證與官方說法核對 (40%)、標題誠實不獵奇 (25%)、多方說法平衡 (15%)、公共安全價值 (10%)、路線深耕 (10%)'
+  },
+  consumer: {
+    verify: 0.30, title: 0.25, balance: 0.10, publicVal: 0.20, depth: 0.15,
+    note: '消費生活線權重：價格與規格查證 (30%)、標題誠實不誇大 (25%)、實用公共價值 (20%)、路線深耕 (15%)、觀點平衡 (10%)'
   }
 };
