@@ -195,3 +195,108 @@ test('End-to-end Express REST API works with SQLite persistence, clustering, fol
     server.close();
   }
 });
+
+test('RSS parser extracts article images from media tags and content HTML', () => {
+  const xml = `
+    <rss><channel>
+      <item>
+        <title>測試新聞標題</title>
+        <link>https://example.com/news/1</link>
+        <description>摘要文字</description>
+        <media:content url="https://example.com/img/hero.jpg" medium="image" width="1200" />
+      </item>
+      <item>
+        <title>第二則新聞</title>
+        <link>https://example.com/news/2</link>
+        <description><![CDATA[<p>內文</p><img src="https://example.com/img/inline.png" />]]></description>
+      </item>
+      <item>
+        <title>第三則新聞</title>
+        <link>https://example.com/news/3</link>
+        <description>無圖摘要</description>
+        <media:content url="https://example.com/logo.png" medium="image" />
+      </item>
+    </channel></rss>
+  `;
+  const items = parseFeedXml(xml);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].imageUrl, 'https://example.com/img/hero.jpg');
+  assert.equal(items[1].imageUrl, 'https://example.com/img/inline.png');
+  assert.equal(items[2].imageUrl, '');
+});
+
+test('Category classifier fixes common misplacements', () => {
+  assert.equal(classifyCategory('彰化月影燈季登場 火舞團演出', '燈季活動吸引遊客', [], 'sports', 'cna-all'), 'culture');
+  assert.equal(classifyCategory('四語共響美食音樂祭兩廳院登場 促進東南亞文化交流', '美食音樂祭活動', [], 'politics', 'pts-all'), 'culture');
+  assert.equal(classifyCategory('葉浩／戰爭從來不是道德真空──戰爭威脅下重讀華瑟的《正義與不正義的戰爭》', '政治共同體的自決責任', [], 'env', 'twreporter'), 'politics');
+});
+
+test('Journalist extraction rejects non-person desk entities', () => {
+  const book = extractJournalist('精選書摘', '某本書摘錄', '摘要內容', '關鍵評論網');
+  assert.equal(book.isAnonymous, true);
+  const reader = extractJournalist('讀者投書', '投書標題', '摘要內容', '關鍵評論網');
+  assert.equal(reader.isAnonymous, true);
+  const real = extractJournalist('郭怜妤', '標題', '摘要內容', '公視新聞');
+  assert.equal(real.isAnonymous, false);
+  assert.equal(real.name, '郭怜妤');
+});
+
+test('Summary residue from RSS templates is stripped', () => {
+  const analyzed = analyzeArticle({
+    title: '某樂團發表新作',
+    summary: '樂團宣布新專輯。The post 某樂團發表新作 appeared first on Blow 吹音樂. 閱讀全文 …',
+    url: 'https://example.com/a',
+    source: { id: 'blow-music', outlet: 'Blow 吹音樂', spectrum: 'independent', spectrumLabel: '獨立音樂文化', defaultCategory: 'culture', isFeatureSource: true, credibilityPrior: 80 }
+  });
+  assert.ok(!analyzed.summary.includes('appeared first on'));
+  assert.ok(!analyzed.summary.includes('閱讀全文'));
+});
+
+test('Weekly scores spread instead of clustering at one value', () => {
+  const strong = analyzeArticle({
+    title: '深度調查：偏鄉醫療人力缺口十年追蹤',
+    summary: '記者實地走訪 12 個偏鄉衛生所，訪談 30 位醫師與居民。衛福部統計顯示偏鄉每萬人醫師數僅都會區三分之一。學者指出制度誘因不足，地方政府表示將擴大公費醫師名額。研究團隊追蹤十年數據，發現缺口逐年擴大。',
+    url: 'https://example.com/strong',
+    author: '王小明',
+    source: { id: 'twreporter', outlet: '報導者', spectrum: 'independent', spectrumLabel: '獨立深度調查', defaultCategory: 'env', isFeatureSource: true, credibilityPrior: 88 }
+  });
+  const weak = analyzeArticle({
+    title: '某品牌新品上市',
+    summary: '品牌宣布推出新產品，歡迎消費者選購。',
+    url: 'https://example.com/weak',
+    source: { id: 'manual', outlet: '測試來源', spectrum: 'unknown', spectrumLabel: '待檢視來源', defaultCategory: 'culture', isFeatureSource: false, credibilityPrior: 70 }
+  });
+  assert.ok(strong.weeklyAiScore > weak.weeklyAiScore + 5, `strong=${strong.weeklyAiScore} weak=${weak.weeklyAiScore}`);
+});
+
+test('Feed supports time sort and article OG page renders meta', async () => {
+  const db = getDb(':memory:');
+  const insert = db.prepare(`
+    INSERT INTO articles (id, source_id, outlet, spectrum, spectrum_label, category, original_title, calm_title, summary, url, published_at, fetched_at, image_url)
+    VALUES (?, 'test', '測試媒體', 'public', '公共媒體', 'politics', ?, ?, '摘要內容測試', ?, ?, ?, ?)
+  `);
+  insert.run('art_old', '舊新聞標題', '舊新聞標題', 'https://example.com/old', '2026-12-13T00:00:00.000Z', '2026-12-13T01:00:00.000Z', '');
+  insert.run('art_new', '新新聞標題', '新新聞標題', 'https://example.com/new', '2026-12-14T00:00:00.000Z', '2026-12-14T01:00:00.000Z', 'https://example.com/new.jpg');
+
+  const app = createApp(db);
+  const server = app.listen(0);
+  const port = server.address().port;
+  try {
+    const feedRes = await fetch(`http://127.0.0.1:${port}/api/feed?sort=time&limit=2`);
+    const feed = await feedRes.json();
+    assert.equal(feed.items[0].id, 'art_new');
+    assert.equal(feed.items[0].imageUrl, 'https://example.com/new.jpg');
+
+    const ogRes = await fetch(`http://127.0.0.1:${port}/a/art_new`);
+    const ogHtml = await ogRes.text();
+    assert.ok(ogHtml.includes('og:title'));
+    assert.ok(ogHtml.includes('新新聞標題'));
+    assert.ok(ogHtml.includes('https://example.com/new.jpg'));
+
+    const sitemapRes = await fetch(`http://127.0.0.1:${port}/sitemap.xml`);
+    const sitemap = await sitemapRes.text();
+    assert.ok(sitemap.includes('/a/art_new'));
+  } finally {
+    server.close();
+  }
+});
