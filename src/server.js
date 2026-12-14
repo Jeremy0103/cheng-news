@@ -207,23 +207,49 @@ export function createApp(customDb = null) {
     if (Date.now() - weatherCache.at < 30 * 60 * 1000 && weatherCache.data.length) return weatherCache.data;
     const out = [];
     for (const c of WEATHER_CITIES) {
-      try {
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=1`;
-        const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
-        if (!r.ok) continue;
-        const j = await r.json();
-        out.push({
-          city: c.city,
-          temp: Math.round(j.current?.temperature_2m ?? 0),
-          text: WMO_TEXT[j.current?.weather_code] || '—',
-          hi: Math.round(j.daily?.temperature_2m_max?.[0] ?? 0),
-          lo: Math.round(j.daily?.temperature_2m_min?.[0] ?? 0),
-          precipProb: j.daily?.precipitation_probability_max?.[0] ?? null
-        });
-      } catch { /* keep partial */ }
+      let got = null;
+      for (let attempt = 0; attempt < 2 && !got; attempt++) {
+        try {
+          const url = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=1`;
+          const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+          if (!r.ok) continue;
+          const j = await r.json();
+          got = {
+            city: c.city,
+            temp: Math.round(j.current?.temperature_2m ?? 0),
+            text: WMO_TEXT[j.current?.weather_code] || '—',
+            hi: Math.round(j.daily?.temperature_2m_max?.[0] ?? 0),
+            lo: Math.round(j.daily?.temperature_2m_min?.[0] ?? 0),
+            precipProb: j.daily?.precipitation_probability_max?.[0] ?? null
+          };
+        } catch { /* retry */ }
+      }
+      if (!got) {
+        // Fallback: wttr.in
+        try {
+          const names = { '台北': 'Taipei', '台中': 'Taichung', '高雄': 'Kaohsiung' };
+          const r = await fetch(`https://wttr.in/${names[c.city]}?format=j1`, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'curl/8.0' } });
+          if (r.ok) {
+            const j = await r.json();
+            const cur = j.current_condition?.[0] || {};
+            const day = j.weather?.[0] || {};
+            const desc = String(cur.weatherDesc?.[0]?.value || '');
+            const text = /thunder/i.test(desc) ? '雷雨' : /rain|drizzle|shower/i.test(desc) ? '雨' : /cloud|overcast/i.test(desc) ? '多雲' : /sun|clear/i.test(desc) ? '晴' : '—';
+            got = {
+              city: c.city,
+              temp: Number(cur.temp_C ?? 0),
+              text,
+              hi: Number(day.maxtempC ?? 0),
+              lo: Number(day.mintempC ?? 0),
+              precipProb: Number(day.hourly?.[4]?.chanceofrain ?? NaN) || null
+            };
+          }
+        } catch { /* keep partial */ }
+      }
+      if (got) out.push(got);
     }
     if (out.length) weatherCache = { at: Date.now(), data: out };
-    return out;
+    return out.length ? out : weatherCache.data;
   }
 
   const SERVICE_GROUPS = [
