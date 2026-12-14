@@ -107,8 +107,23 @@ const SOCIAL_REPOST_WORDS = [
 
 const ANONYMOUS_DESK_PATTERNS = [
   /綜合|中心|小組|編輯|本報訊|即時新聞|網路|社群|特派員?$|編譯|整理|專題組|新聞部|記者群|外電/i,
+  /書摘|投書|讀者|產研|研究院|研究所|雜誌|週刊|月刊|編輯部|主筆室|資料來源|採訪中心|編譯中心|即時中心|生活中心|社會中心|政治中心|財經中心|國際中心|運動中心|娛樂中心/i,
+  /(報社|通訊社|電視台|新聞網|雜誌社|出版社|基金會|協會|學會)$/,
   /^(TechNews|PanSci|吹編輯|公視|中央社|自由時報|經濟日報|新頭殼|ETtoday|關鍵評論網|巴哈姆特|德國之聲|報導者)/i
 ];
+
+export function cleanSummaryText(text = '') {
+  return String(text || '')
+    .replace(/The post .*? appeared first on [^.。]*\.?/gi, ' ')
+    .replace(/閱讀全文\s*[.…]*/g, ' ')
+    .replace(/Continue reading[.…]*/gi, ' ')
+    .replace(/《詳全文\.\.\.》|繼續閱讀|點我觀看完整報導/g, ' ')
+    .replace(/\.{4,}/g, '…')
+    .replace(/…{2,}/g, '…')
+    .replace(/[ \t\u3000]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n')
+    .trim();
+}
 
 /**
  * 1. 判斷是否屬於應過濾的低公共價值噪音
@@ -182,7 +197,7 @@ export function classifyCategory(title = '', summary = '', categories = [], defa
     },
     {
       id: 'culture',
-      words: ['電影', '影集', '金馬', '金曲', '金鐘', '獨立樂團', '演唱會', '音樂節', '動畫', '動漫', '漫畫', '遊戲', 'DLC', '展覽', '美術館', '博物館', '文學', '小說', '劇場', '舞台劇', '紀錄片', '導演', '攝影', 'VR', '沉浸式', '聲優', '新番', '設計展', '策展']
+      words: ['電影', '影集', '金馬', '金曲', '金鐘', '獨立樂團', '演唱會', '音樂節', '音樂祭', '美食祭', '燈季', '燈會', '火舞', '兩廳院', '藝術節', '影展', '書展', '劇團', '舞團', '合唱團', '文化交流', '動物園', '水族館', '植物園', '免費入園', '動畫', '動漫', '漫畫', '遊戲', 'DLC', '展覽', '美術館', '博物館', '文學', '小說', '劇場', '舞台劇', '紀錄片', '導演', '攝影', 'VR', '沉浸式', '聲優', '新番', '設計展', '策展']
     },
     {
       id: 'tech',
@@ -194,15 +209,15 @@ export function classifyCategory(title = '', summary = '', categories = [], defa
     },
     {
       id: 'world',
-      words: ['美國', '日本', '韓國', '歐盟', '歐洲', '德國', '英國', '法國', '烏克蘭', '俄國', '中東', '以色列', '印太', '東協', '聯合國', '川普', '白宮', '東京', '首爾', '北京', '外交', '駐外', '南非', '巴拿馬']
+      words: ['美國', '日本', '韓國', '歐盟', '歐洲', '德國', '英國', '法國', '烏克蘭', '俄國', '中東', '以色列', '印太', '東協', '聯合國', '川普', '白宮', '東京', '首爾', '北京', '外交', '駐外', '南非', '巴拿馬', '停火', '和平協議', '軍演', '台海', '塞爾維亞', '波蘭', '捷克', '匈牙利', '希臘', '土耳其', '埃及', '印度', '泰國', '越南', '菲律賓', '印尼', '馬來西亞', '新加坡', '澳洲', '紐西蘭', '加拿大', '墨西哥', '巴西', '阿根廷', '伊朗', '伊拉克', '巴基斯坦', '緬甸', '柬埔寨', '蒙古', '北韓', '香港', '加薩', '黎巴嫩', '敘利亞', '西班牙', '義大利', '荷蘭', '瑞士', '奧地利', '芬蘭', '瑞典', '挪威', '丹麥', '國際', '海外', '全球']
     },
     {
       id: 'politics',
-      words: ['立法院', '行政院', '總統', '立委', '修法', '法案', '三讀', '公聽會', '預算', '財劃法', '內閣', '市長', '縣長', '議會', '補選', '政黨', '民進黨', '國民黨', '民眾黨', '審計部', '監察院', '憲法']
+      words: ['立法院', '行政院', '總統', '立委', '修法', '法案', '三讀', '公聽會', '預算', '財劃法', '內閣', '市長', '縣長', '議會', '補選', '政黨', '民進黨', '國民黨', '民眾黨', '審計部', '監察院', '憲法', '兩岸', '雙城論壇', '台辦', '國台辦', '陸委會', '海基會']
     },
     {
       id: 'env',
-      words: ['水庫', '缺水', '氣象', '颱風', '地震', '氣候', '碳排', '再生能源', '台電', '電網', '光電', '核電', '交通', '公車', '高鐵', '台鐵', '捷運', 'TPASS', '食安', '農藥', '長照', '健保', '勞保', '工時', '住宅', '社宅', '空污', '公共安全', '消防', '防災']
+      words: ['水庫', '缺水', '氣象', '颱風', '地震', '氣候', '碳排', '再生能源', '台電', '電網', '光電', '核電', '交通', '公車', '高鐵', '台鐵', '捷運', 'TPASS', '食安', '農藥', '長照', '健保', '勞保', '工時', '住宅', '社宅', '空污', '公共安全', '消防', '防災', '污染', '廢棄物', '清污', '整治', '河川', '溪流', '廢水', '垃圾', '回收', '掩埋', '焚化', '濕地', '保育', '物種', '棲地', '水質', '土壤', '環境部', '東北季風', '寒流', '低溫', '高溫', '豪雨', '乾旱']
     }
   ];
 
@@ -225,6 +240,22 @@ export function classifyCategory(title = '', summary = '', categories = [], defa
   // Require at least score >= 2 to override source's curated default category
   const chosen = bestScore >= 2 ? bestCat : bestCat;
   if (chosen === 'local' && isIncidentOrDisaster) return 'env';
+
+  // High-precision title overrides for common misplacements
+  const strongSportsInTitle = /羽球|棒球|中職|MLB|NBA|網球|桌球|奧運|亞運|世界盃|經典賽|全壘打|職籃|TPBL|PLG|奪金|金牌|封后|球后|賽事|聯賽|季後賽/.test(title);
+  if (!strongSportsInTitle && /燈季|燈會|火舞|音樂祭|美食祭|藝術節|影展|書展|兩廳院|文化交流|劇團|舞團|合唱團/.test(title)) {
+    return 'culture';
+  }
+  if (/戰爭/.test(title) && /道德|正義|政治|自決|倫理|哲學|思想/.test(title)) {
+    return 'politics';
+  }
+  if (/戰爭|停火|和平協議/.test(title) && /烏克蘭|俄|以色列|加薩|台海|軍演|北約|歐盟|美國|日本/.test(title)) {
+    return 'world';
+  }
+  if (chosen === 'sports' && !strongSportsInTitle && !/賽|球|選手|教練|聯盟|錦標/.test(title)) {
+    return 'culture';
+  }
+
   return chosen;
 }
 
@@ -415,6 +446,7 @@ export function analyzeArticle({
   publishedAt = new Date().toISOString(),
   author = '',
   categories = [],
+  imageUrl = '',
   source = {
     id: 'manual',
     outlet: '手動貼上來源',
@@ -425,7 +457,7 @@ export function analyzeArticle({
     credibilityPrior: 75
   }
 }) {
-  const cleanSummary = (summary || title).trim();
+  const cleanSummary = cleanSummaryText(summary || title);
   const combined = `${title} ${cleanSummary}`;
 
   // Step 1: Noise check
@@ -462,11 +494,15 @@ export function analyzeArticle({
     - vagueHits * 4
   );
 
+  const titleHasSpecifics = /\d/.test(title) || /[：:]\s*\S{4,}/.test(title);
   const titleHonestyScore = clamp(
-    94
+    92
     - clickbaitTags.length * 14
     - emotionHits * 5
     - (vagueHits > 0 && title.includes('這') ? 10 : 0)
+    - (title.length > 46 ? 3 : 0)
+    + (titleHasSpecifics ? 3 : 0)
+    - (wasClickbait ? 4 : 0)
   );
 
   const balanceScore = clamp(
@@ -522,24 +558,26 @@ export function analyzeArticle({
     .split(/[。！？\n]+/)
     .map(s => s.trim())
     .filter(s => s.length >= 10);
-  const facts = rawSentences.slice(0, 3);
+  const facts = rawSentences.slice(0, 5);
   if (facts.length === 0) facts.push(calmTitle);
 
   const missingAngles = !hasMultiView
     ? '本篇摘要以單一事件陳述為主，建議搭配跨媒體照妖鏡或點擊原媒體全文檢視利害關係人與不同觀點回應。'
     : '已包含多方脈絡或專家觀察，後續可持續追蹤政策落地進度與官方公開數據更新。';
 
-  // Weekly feature qualification (AI Curator)
+  // Weekly feature qualification (AI Curator) — score spreads with depth/verify/overall
   const weeklyAiScore = clamp(
-    (source.isFeatureSource ? 82 : 66)
-    + (depthScore - 70) * 0.6
-    + (verifyScore - 75) * 0.4
-    + (titleHonestyScore >= 85 ? 5 : -10)
-    + (cleanSummary.length > 140 ? 6 : 0)
+    overallQualityScore * 0.40
+    + depthScore * 0.28
+    + verifyScore * 0.22
+    + (source.isFeatureSource ? 4 : 0)
+    + Math.min(4, Math.floor(cleanSummary.length / 90))
+    + (titleHonestyScore >= 88 ? 2 : titleHonestyScore < 70 ? -8 : 0)
+    - (journalist.isAnonymous ? 6 : 0)
   );
   const isWeeklyFeature = !noise.isNoise && (
-    (source.isFeatureSource && weeklyAiScore >= 84) ||
-    (!journalist.isAnonymous && weeklyAiScore >= 89 && overallQualityScore >= 85)
+    (source.isFeatureSource && weeklyAiScore >= 78) ||
+    (!journalist.isAnonymous && weeklyAiScore >= 84 && overallQualityScore >= 82)
   );
 
   const weeklyBriefing = isWeeklyFeature ? {
@@ -571,6 +609,7 @@ export function analyzeArticle({
     wasClickbait,
     summary: cleanSummary.slice(0, 360),
     url,
+    imageUrl: imageUrl || '',
     publishedAt,
     journalist,
     scores: {

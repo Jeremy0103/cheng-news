@@ -189,7 +189,7 @@ export function rebuildJournalistScores(db) {
       const beatConcentration = (g.beatCounts[primaryBeatId] || 1) / n;
       const mDepth = Math.min(98, Math.round(avg(x => x.depth_score) + (n >= 2 ? 4 : 0) + beatConcentration * 4));
 
-      const composite = Math.min(
+      const rawComposite = Math.min(
         98,
         Math.round(
           mVerify * weights.verify +
@@ -199,6 +199,9 @@ export function rebuildJournalistScores(db) {
           mDepth * weights.depth
         )
       );
+      // Bayesian shrinkage toward the mean so single-article reporters
+      // do not top the ranking on one lucky piece.
+      const composite = Math.round((rawComposite * n + 76 * 2) / (n + 2));
 
       // Verified rate from source_breakdown primary + official
       const verifiedRate = avg(x => {
@@ -240,6 +243,68 @@ export function rebuildJournalistScores(db) {
 }
 
 /**
+ * RSS 未附圖時，輕量抓取原文章頁面的 og:image 作為封面圖（僅讀取頁首片段）
+ */
+export async function fetchOgImage(targetUrl, timeoutMs = 6000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(targetUrl, {
+      signal: ctrl.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8'
+      }
+    });
+    if (!res.ok) return '';
+    const html = (await res.text()).slice(0, 120000);
+    const metaVal = (attr, name) => {
+      const r1 = new RegExp(`<meta[^>]*${attr}=["']${name}["'][^>]*content=["']([^"']+)["']`, 'i');
+      const r2 = new RegExp(`<meta[^>]*content=["']([^"']+)["'][^>]*${attr}=["']${name}["']`, 'i');
+      return html.match(r1)?.[1] || html.match(r2)?.[1] || '';
+    };
+    let img = metaVal('property', 'og:image') || metaVal('name', 'twitter:image') || '';
+    img = stripHtml(img).trim();
+    if (img.startsWith('//')) img = `https:${img}`;
+    if (img && !/^https?:\/\//i.test(img)) {
+      try { img = new URL(img, targetUrl).toString(); } catch { img = ''; }
+    }
+    if (/logo|avatar|icon|placeholder|noimage|default[-_]?image/i.test(img)) return '';
+    return img;
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fillMissingImages(db, analyzedItems) {
+  const existing = new Map(
+    db.prepare("SELECT url, image_url FROM articles WHERE image_url != ''").all().map(r => [r.url, r.image_url])
+  );
+  const needFetch = [];
+  for (const a of analyzedItems) {
+    if (a.imageUrl) continue;
+    if (existing.has(a.url)) {
+      a.imageUrl = existing.get(a.url);
+    } else {
+      needFetch.push(a);
+    }
+  }
+  const CONCURRENCY = 8;
+  let cursor = 0;
+  async function worker() {
+    while (cursor < needFetch.length) {
+      const item = needFetch[cursor++];
+      item.imageUrl = await fetchOgImage(item.url);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, needFetch.length) }, () => worker()));
+}
+
+/**
  * 執行完整 RSS 抓取、過濾、分析、聚類與記者評分管線
  */
 export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
@@ -258,19 +323,39 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
       journalist_id, journalist_name, is_anonymous,
       public_value_score, verify_score, title_honesty_score, balance_score, depth_score, overall_quality_score,
       source_breakdown, xray_segments, missing_angles, facts, primary_sources,
-      is_weekly_feature, weekly_ai_score, weekly_briefing, read_minutes
+      is_weekly_feature, weekly_ai_score, weekly_briefing, read_minutes, image_url
     ) VALUES (
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?,
-      ?, ?, ?, ?
+      ?, ?, ?, ?, ?
     )
     ON CONFLICT(url) DO UPDATE SET
+      category = excluded.category,
       calm_title = excluded.calm_title,
       clickbait_tags = excluded.clickbait_tags,
+      summary = excluded.summary,
+      journalist_id = excluded.journalist_id,
+      journalist_name = excluded.journalist_name,
+      is_anonymous = excluded.is_anonymous,
+      public_value_score = excluded.public_value_score,
+      verify_score = excluded.verify_score,
+      title_honesty_score = excluded.title_honesty_score,
+      balance_score = excluded.balance_score,
+      depth_score = excluded.depth_score,
       overall_quality_score = excluded.overall_quality_score,
+      source_breakdown = excluded.source_breakdown,
+      xray_segments = excluded.xray_segments,
+      missing_angles = excluded.missing_angles,
+      facts = excluded.facts,
+      primary_sources = excluded.primary_sources,
+      is_weekly_feature = excluded.is_weekly_feature,
+      weekly_ai_score = excluded.weekly_ai_score,
+      weekly_briefing = excluded.weekly_briefing,
+      read_minutes = excluded.read_minutes,
+      image_url = COALESCE(NULLIF(excluded.image_url, ''), articles.image_url),
       fetched_at = excluded.fetched_at
   `);
 
@@ -281,39 +366,55 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
     ON CONFLICT(url) DO NOTHING
   `);
 
+  // Phase 1: analyze everything first so cover images can be filled before writing
+  const analyzedPassed = [];
+  const analyzedNoise = [];
+  for (const res of feedResults) {
+    if (!res.items || res.items.length === 0) continue;
+    const slice = res.items.slice(0, maxPerFeed);
+    for (const item of slice) {
+      totalFetched++;
+      const analyzed = analyzeArticle({
+        title: item.title,
+        summary: item.summary,
+        url: item.link,
+        publishedAt: item.publishedAt,
+        author: item.author,
+        categories: item.categories,
+        imageUrl: item.imageUrl || '',
+        source: res.source
+      });
+      if (analyzed.noise.isNoise) {
+        analyzedNoise.push({ analyzed, item, source: res.source });
+      } else {
+        analyzedPassed.push(analyzed);
+      }
+    }
+  }
+  filteredCount = analyzedNoise.length;
+  passedCount = analyzedPassed.length;
+
+  // Phase 2: fill cover images from article og:image where RSS had none
+  await fillMissingImages(db, analyzedPassed);
+
+  // Phase 3: write
   db.exec('BEGIN');
   try {
-    for (const res of feedResults) {
-      if (!res.items || res.items.length === 0) continue;
-      const slice = res.items.slice(0, maxPerFeed);
-      for (const item of slice) {
-        totalFetched++;
-        const analyzed = analyzeArticle({
-          title: item.title,
-          summary: item.summary,
-          url: item.link,
-          publishedAt: item.publishedAt,
-          author: item.author,
-          categories: item.categories,
-          source: res.source
-        });
-
-        if (analyzed.noise.isNoise) {
-          filteredCount++;
-          const noiseId = 'noi_' + crypto.createHash('md5').update(item.link).digest('hex').slice(0, 12);
-          upsertNoise.run(
-            noiseId,
-            res.source.id,
-            res.source.outlet,
-            item.title,
-            item.link,
-            analyzed.noise.reasonCategory,
-            analyzed.noise.reasonDetail,
-            JSON.stringify(analyzed.noise.detectedKeywords),
-            now
-          );
-        } else {
-          passedCount++;
+    for (const { analyzed, item, source } of analyzedNoise) {
+      const noiseId = 'noi_' + crypto.createHash('md5').update(item.link).digest('hex').slice(0, 12);
+      upsertNoise.run(
+        noiseId,
+        source.id,
+        source.outlet,
+        item.title,
+        item.link,
+        analyzed.noise.reasonCategory,
+        analyzed.noise.reasonDetail,
+        JSON.stringify(analyzed.noise.detectedKeywords),
+        now
+      );
+    }
+    for (const analyzed of analyzedPassed) {
           upsertArticle.run(
             analyzed.id,
             analyzed.sourceId,
@@ -345,10 +446,9 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
             analyzed.isWeeklyFeature ? 1 : 0,
             analyzed.weeklyAiScore,
             JSON.stringify(analyzed.weeklyBriefing),
-            analyzed.readMinutes
+            analyzed.readMinutes,
+            analyzed.imageUrl || ''
           );
-        }
-      }
     }
     db.exec('COMMIT');
   } catch (err) {

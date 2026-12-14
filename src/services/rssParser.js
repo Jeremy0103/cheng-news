@@ -65,6 +65,84 @@ function extractAllTags(block, tagName) {
   return out;
 }
 
+const IMAGE_SKIP_PATTERNS = [/logo/i, /avatar/i, /icon/i, /placeholder/i, /noimage/i, /default[-_]?image/i, /tracking/i, /pixel/i, /1x1/i, /spacer/i, /blank\.(gif|png)/i];
+
+function normalizeImageUrl(rawUrl = '', baseLink = '') {
+  if (!rawUrl) return '';
+  let url = decodeHtmlEntities(String(rawUrl).trim());
+  if (!url || url.startsWith('data:')) return '';
+  if (url.startsWith('//')) url = `https:${url}`;
+  if (!/^https?:\/\//i.test(url)) {
+    try {
+      url = new URL(url, baseLink).toString();
+    } catch {
+      return '';
+    }
+  }
+  if (IMAGE_SKIP_PATTERNS.some(re => re.test(url))) return '';
+  return url;
+}
+
+function extractAttr(tagText = '', attr = '') {
+  const m = tagText.match(new RegExp(`${attr}=["']([^"']+)["']`, 'i'));
+  return m ? m[1] : '';
+}
+
+export function extractImageUrl(block = '', link = '') {
+  // media:content (prefer medium="image" or image mime type, largest width when known)
+  const mediaContents = block.match(/<media:content\b[^>]*>/gi) || [];
+  let bestMedia = '';
+  let bestWidth = -1;
+  for (const tag of mediaContents) {
+    const medium = extractAttr(tag, 'medium');
+    const type = extractAttr(tag, 'type');
+    if (medium && medium !== 'image') continue;
+    if (type && !/^image\//i.test(type)) continue;
+    const url = normalizeImageUrl(extractAttr(tag, 'url'), link);
+    if (!url) continue;
+    const width = Number(extractAttr(tag, 'width')) || 0;
+    if (width > bestWidth) {
+      bestWidth = width;
+      bestMedia = url;
+    }
+  }
+  if (bestMedia) return bestMedia;
+
+  const mediaThumb = block.match(/<media:thumbnail\b[^>]*>/i);
+  if (mediaThumb) {
+    const url = normalizeImageUrl(extractAttr(mediaThumb[0], 'url'), link);
+    if (url) return url;
+  }
+
+  // enclosure / Atom link rel="enclosure" with image type
+  const enclosures = block.match(/<(?:enclosure|link)\b[^>]*>/gi) || [];
+  for (const tag of enclosures) {
+    const type = extractAttr(tag, 'type');
+    if (!/^image\//i.test(type)) continue;
+    const url = normalizeImageUrl(extractAttr(tag, 'url') || extractAttr(tag, 'href'), link);
+    if (url) return url;
+  }
+
+  const itunesImage = block.match(/<itunes:image\b[^>]*>/i);
+  if (itunesImage) {
+    const url = normalizeImageUrl(extractAttr(itunesImage[0], 'href'), link);
+    if (url) return url;
+  }
+
+  // First meaningful <img> inside content:encoded / description / content
+  const imgTags = block.match(/<img\b[^>]*>/gi) || [];
+  for (const tag of imgTags) {
+    const width = Number(extractAttr(tag, 'width')) || 0;
+    const height = Number(extractAttr(tag, 'height')) || 0;
+    if ((width > 0 && width <= 2) || (height > 0 && height <= 2)) continue;
+    const src = extractAttr(tag, 'src') || extractAttr(tag, 'data-src');
+    const url = normalizeImageUrl(src, link);
+    if (url) return url;
+  }
+
+  return '';
+}
+
 function extractAtomLink(block) {
   const altMatch = block.match(/<link[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["'][^>]*\/?>/i)
     || block.match(/<link[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["'][^>]*\/?>/i)
@@ -131,7 +209,8 @@ export function parseFeedXml(xmlText = '') {
       summary,
       publishedAt,
       author,
-      categories
+      categories,
+      imageUrl: extractImageUrl(block, link)
     });
   }
 
