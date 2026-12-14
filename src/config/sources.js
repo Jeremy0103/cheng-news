@@ -249,5 +249,79 @@ export const NEWS_SOURCES = [
     url: 'https://feeds.feedburner.com/ettoday/realtime',
     isFeatureSource: false,
     credibilityPrior: 70
+  },
+
+  // === 第二批：補齊跨立場對照面（同樣套用編輯憲章篩選） ===
+  {
+    id: 'udn-headlines',
+    outlet: '聯合新聞網',
+    spectrum: 'blue_leaning',
+    spectrumLabel: '偏藍主流媒體（聯合報系）',
+    defaultCategory: 'politics',
+    url: 'https://udn.com/sitemap/gnews_contents/2/1',
+    isFeatureSource: false,
+    credibilityPrior: 78
+  },
+  {
+    id: 'storm-news',
+    outlet: '風傳媒',
+    spectrum: 'blue_leaning',
+    spectrumLabel: '偏藍評論媒體（風傳媒）',
+    defaultCategory: 'politics',
+    url: 'https://www.storm.mg/api/getRss/channel_id/2?path=https%3A%2F%2Fwww.storm.mg%2Farticle',
+    isFeatureSource: true,
+    credibilityPrior: 78
+  },
+  {
+    id: 'tvbs-sitemap',
+    outlet: 'TVBS 新聞網',
+    spectrum: 'blue_leaning',
+    spectrumLabel: '偏藍主流媒體（TVBS）',
+    defaultCategory: 'politics',
+    url: 'https://news.tvbs.com.tw/sitemap/news-sitemap',
+    isFeatureSource: false,
+    credibilityPrior: 76
+  },
+  {
+    id: 'ebc-sitemap',
+    outlet: '東森新聞',
+    spectrum: 'commercial',
+    spectrumLabel: '高流量商業媒體（東森）',
+    defaultCategory: 'env',
+    url: 'https://news.ebc.net.tw/sitemap/realtime.xml',
+    isFeatureSource: false,
+    credibilityPrior: 70
+  },
+  {
+    id: 'setn-sitemap',
+    outlet: '三立新聞網',
+    spectrum: 'green_leaning',
+    spectrumLabel: '偏綠主流媒體（三立）',
+    defaultCategory: 'politics',
+    url: 'https://www.setn.com/sitemapGoogleNews.xml',
+    isFeatureSource: false,
+    credibilityPrior: 72
+  },
+  {
+    id: 'ftv-gnews',
+    outlet: '民視新聞網',
+    spectrum: 'green_leaning',
+    spectrumLabel: '偏綠主流媒體（民視）',
+    defaultCategory: 'politics',
+    url: 'https://news.google.com/rss/search?q=site:ftvnews.com.tw+when:2d&hl=zh-TW&gl=TW&ceid=TW:zh-Hant',
+    isFeatureSource: false,
+    credibilityPrior: 74,
+    googleNews: true
+  },
+  {
+    id: 'chinatimes-gnews',
+    outlet: '中時新聞網',
+    spectrum: 'blue_leaning',
+    spectrumLabel: '偏藍主流媒體（中時）',
+    defaultCategory: 'politics',
+    url: 'https://news.google.com/rss/search?q=site:chinatimes.com+when:2d&hl=zh-TW&gl=TW&ceid=TW:zh-Hant',
+    isFeatureSource: false,
+    credibilityPrior: 74,
+    googleNews: true
   }
 ];
