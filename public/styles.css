@@ -1302,3 +1302,59 @@ button, input, textarea, select {
   .overlay-panel { width: 100%; max-width: 100%; }
   .demo-strip { flex-direction: column; align-items: flex-start; }
 }
+
+/* ---- Batch 2: morning card, analyzer promo, service bar, event follows ---- */
+.morning-card { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; border-top: 4px solid var(--primary); }
+.morning-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.morning-greet { font-size: 20px; font-weight: 800; color: var(--primary); }
+.morning-weather { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.morning-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.morning-top { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.morning-item { background: none; border: none; padding: 2px 0; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 1px; width: 100%; }
+.morning-title { font-size: 16px; font-weight: 700; color: var(--fg); line-height: 1.45; }
+.morning-item:hover .morning-title { color: var(--primary); text-decoration: underline; }
+.morning-yesterday { font-size: 13px; line-height: 1.7; }
+
+.analyzer-promo { padding: 20px; display: flex; flex-direction: column; gap: 12px; background: linear-gradient(135deg, var(--surface) 0%, var(--bg) 100%); }
+.promo-head h2 { margin: 0 0 4px; font-size: 20px; color: var(--primary); }
+.promo-head p { margin: 0; font-size: 14px; color: var(--muted); line-height: 1.65; }
+.promo-form { display: flex; gap: 8px; }
+.promo-form input { flex: 1; min-height: 48px; font-size: 16px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.promo-form .btn { min-height: 48px; font-size: 15px; padding: 10px 18px; white-space: nowrap; }
+.promo-result { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.share-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+.service-bar { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.service-weather { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.service-label { font-size: 12px; font-weight: 800; color: #fff; background: var(--primary); padding: 2px 8px; border-radius: 4px; white-space: nowrap; }
+.weather-chip { font-size: 13px; background: var(--surface); border: 1px solid var(--border); padding: 3px 10px; border-radius: 999px; }
+.service-group { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.service-item { background: none; border: none; padding: 2px 0; font-size: 13.5px; color: var(--fg); cursor: pointer; text-align: left; line-height: 1.5; }
+.service-item:hover { color: var(--primary); text-decoration: underline; }
+
+.bell-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--error); color: #fff; font-size: 11px; font-weight: 800; vertical-align: middle; }
+.follow-event-btn { margin-left: auto; }
+
+/* ---- Batch 2 mobile: larger type and tap targets ---- */
+@media (max-width: 720px) {
+  body { font-size: 16px; }
+  .article-title { font-size: 19px; line-height: 1.5; }
+  .article-summary { font-size: 15.5px; line-height: 1.75; }
+  .nav-tab { min-height: 46px; padding: 12px 10px; font-size: 15px; }
+  .btn { min-height: 44px; padding: 10px 14px; font-size: 14.5px; }
+  .btn-sm { min-height: 40px; padding: 8px 12px; font-size: 13.5px; }
+  .ticker-item { min-height: 42px; padding: 10px 12px; }
+  .ticker-title { font-size: 14.5px; }
+  .journalist-chip { min-height: 44px; }
+  .card-meta, .time-label { font-size: 13px; }
+  .promo-form { flex-direction: column; }
+  .promo-form .btn { width: 100%; }
+  .morning-title { font-size: 17px; }
+  .morning-item { padding: 6px 0; }
+  .service-item { font-size: 14.5px; padding: 5px 0; }
+  .weather-chip { font-size: 14px; padding: 5px 12px; }
+  .text-link { min-height: 40px; }
+  .search-box input { font-size: 16px; min-height: 44px; }
+  .overlay-panel { width: 100%; max-width: 100%; }
+  .share-row .btn { flex: 1; }
+}

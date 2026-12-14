@@ -57,6 +57,10 @@ const state = {
   analyzerResult: null,
   analyzerError: '',
   analyzerLoading: false,
+  eventFollows: [],
+  followedClusterIds: new Set(),
+  unseenTotal: 0,
+  pushState: 'unknown',
   theme: localStorage.getItem('cheng_theme') || 'light'
 };
 
@@ -310,6 +314,7 @@ function renderArticleCard(a) {
         ` : `
           <span class="time-label">${escapeHtml(a.outlet)}・<span class="badge badge-neutral">未具名單位</span></span>
         `}
+        ${a.clusterId ? `<button class="btn btn-sm follow-event-btn ${state.followedClusterIds.has(a.clusterId) ? 'btn-primary' : ''}" data-follow-cluster="${a.clusterId}" title="有新報導時通知你">${state.followedClusterIds.has(a.clusterId) ? '已追蹤這件事' : '追蹤這件事'}</button>` : ''}
       </div>
     </article>
   `;
@@ -345,6 +350,393 @@ function renderControlBar() {
 // =========================================================================
 // VIEWS
 // =========================================================================
+function renderMorningCard(m) {
+  const lineShare = `https://social-plugins.line.me/lineit/share?text=${encodeURIComponent(m.shareText)}`;
+  return `
+    <section class="card morning-card" aria-label="每日摘要">
+      <div class="morning-head">
+        <div>
+          <div class="morning-greet">${escapeHtml(m.greeting)}澄訊 <span class="time-label">${escapeHtml(m.dateLabel)}</span></div>
+          <div class="morning-weather">${escapeHtml(m.weatherLine)}</div>
+        </div>
+        <div class="morning-actions">
+          <a class="btn btn-sm share-line" href="${lineShare}" target="_blank" rel="noopener noreferrer">LINE 分享摘要</a>
+          <button class="btn btn-sm" id="btnCopyMorning">複製摘要</button>
+          <button class="btn btn-sm" id="btnPushToggle">${state.pushState === 'on' ? '推播已開啟' : '開啟推播'}</button>
+        </div>
+      </div>
+      <ol class="morning-top">
+        ${m.top.slice(0, 3).map(t => `
+          <li>
+            <button class="morning-item" data-article-id="${t.id}">
+              <span class="morning-title">${escapeHtml(t.title)}</span>
+              <span class="time-label">${escapeHtml(t.outlet)}・${escapeHtml(t.why)}</span>
+            </button>
+          </li>
+        `).join('')}
+      </ol>
+      ${m.yesterday && m.yesterday.length ? `
+        <div class="morning-yesterday">
+          <span class="time-label" style="font-weight:700;">昨日關注：</span>
+          ${m.yesterday.map(y => `<button class="text-link" data-article-id="${y.id}">${escapeHtml(y.title)}（${y.outletCount} 家媒體）</button>`).join('・')}
+        </div>
+      ` : ''}
+    </section>
+  `;
+}
+
+function renderAnalyzerPromo() {
+  return `
+    <section class="card analyzer-promo" aria-label="新聞卸妝室">
+      <div class="promo-head">
+        <h2>長輩群組傳的新聞，先貼這裡看</h2>
+        <p>把 LINE 群組轉傳的新聞連結貼上來，澄訊幫你還原平實標題、標出聳動手法，還能做成圖卡傳回群組。</p>
+      </div>
+      <form id="promoAnalyzeForm" class="promo-form">
+        <input id="promoAnInput" type="text" inputmode="url" autocomplete="off" placeholder="貼上新聞網址（連同轉傳文字一起貼也可以）" />
+        <button type="submit" class="btn btn-primary" id="btnPromoAnalyze">幫我看這則新聞</button>
+      </form>
+      <div id="promoAnalyzeResult"></div>
+    </section>
+  `;
+}
+
+function renderServiceBar(s) {
+  const groupHtml = (key, label) => {
+    const items = (s.groups && s.groups[key]) || [];
+    if (!items.length) return '';
+    return `
+      <div class="service-group">
+        <span class="service-label">${label}</span>
+        ${items.map(i => `<button class="service-item" data-article-id="${i.id}">${escapeHtml(i.title)}<span class="time-label">（${escapeHtml(i.outlet)}）</span></button>`).join('')}
+      </div>
+    `;
+  };
+  return `
+    <section class="card service-bar" aria-label="民生服務">
+      <div class="service-weather">
+        <span class="service-label">天氣</span>
+        ${(s.weather || []).map(w => `<span class="weather-chip">${escapeHtml(w.city)} ${escapeHtml(w.text)} ${w.lo}–${w.hi}°C${w.precipProb != null ? `・降雨 ${w.precipProb}%` : ''}</span>`).join('')}
+      </div>
+      ${groupHtml('weather', '警報')}
+      ${groupHtml('traffic', '交通')}
+      ${groupHtml('notice', '公告')}
+    </section>
+  `;
+}
+
+function wrapCanvasText(ctx, text, maxWidth) {
+  const lines = [];
+  let line = '';
+  for (const ch of String(text)) {
+    if (ctx.measureText(line + ch).width > maxWidth && line) {
+      lines.push(line);
+      line = ch;
+    } else {
+      line += ch;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function makeShareCard(r) {
+  const W = 1200;
+  const H = 630;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const navy = '#0f2a5c';
+  const red = '#b91c1c';
+  const ink = '#1f2937';
+  const muted = '#6b7280';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = navy;
+  ctx.fillRect(0, 0, W, 92);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 40px "Noto Serif TC", serif';
+  ctx.fillText('澄訊 CHENG NEWS', 48, 60);
+  ctx.font = '24px sans-serif';
+  ctx.fillText('新聞卸妝室・標題還原', 700, 60);
+
+  let y = 140;
+  ctx.fillStyle = muted;
+  ctx.font = '22px sans-serif';
+  ctx.fillText('原標題：', 48, y);
+  y += 34;
+  ctx.font = '26px sans-serif';
+  const origLines = wrapCanvasText(ctx, r.originalTitle || '', W - 96).slice(0, 2);
+  for (const ln of origLines) {
+    ctx.fillStyle = muted;
+    ctx.fillText(ln, 48, y);
+    const w = ctx.measureText(ln).width;
+    ctx.strokeStyle = red;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(48, y - 8);
+    ctx.lineTo(48 + w, y - 8);
+    ctx.stroke();
+    y += 36;
+  }
+  y += 10;
+  ctx.fillStyle = navy;
+  ctx.font = 'bold 22px sans-serif';
+  ctx.fillText('還原後：', 48, y);
+  y += 46;
+  ctx.font = 'bold 40px "Noto Serif TC", serif';
+  ctx.fillStyle = ink;
+  for (const ln of wrapCanvasText(ctx, r.calmTitle || '', W - 96).slice(0, 3)) {
+    ctx.fillText(ln, 48, y);
+    y += 52;
+  }
+  y += 6;
+  const tags = (r.clickbaitTags || []).slice(0, 4);
+  if (tags.length) {
+    ctx.font = '22px sans-serif';
+    let x = 48;
+    for (const t of tags) {
+      const label = `手法：${t}`;
+      const w = ctx.measureText(label).width + 28;
+      if (x + w > W - 48) break;
+      ctx.fillStyle = '#fef2f2';
+      ctx.strokeStyle = red;
+      ctx.beginPath();
+      ctx.roundRect(x, y - 26, w, 38, 19);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = red;
+      ctx.fillText(label, x + 14, y);
+      x += w + 12;
+    }
+    y += 34;
+  }
+  const verdict = r.noise && r.noise.isNoise
+    ? `澄訊攔截：${r.noise.reasonCategory}`
+    : `綜合品質 ${r.scores?.overall ?? '—'} 分・查證 ${r.scores?.verify ?? '—'}・標題誠實 ${r.scores?.titleHonesty ?? '—'}・立場平衡 ${r.scores?.balance ?? '—'}`;
+  ctx.font = 'bold 26px sans-serif';
+  ctx.fillStyle = r.noise && r.noise.isNoise ? red : navy;
+  ctx.fillText(verdict, 48, y + 16);
+  ctx.font = '22px sans-serif';
+  ctx.fillStyle = muted;
+  const d = new Date();
+  ctx.fillText(`cheng-news.onrender.com・冷靜看新聞・${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`, 48, H - 36);
+  return canvas;
+}
+
+function shareCardText(r) {
+  const verdict = r.noise && r.noise.isNoise ? `澄訊攔截：${r.noise.reasonCategory}` : `綜合品質 ${r.scores?.overall ?? '—'} 分`;
+  return `【澄訊新聞卸妝室】\n原標題：${r.originalTitle}\n還原後：${r.calmTitle}\n${verdict}\n自己也查一次：https://cheng-news.onrender.com`;
+}
+
+function renderPromoResult(r) {
+  const pass = r && !r.noise.isNoise && r.scores.overall >= 72;
+  const lineShare = `https://social-plugins.line.me/lineit/share?text=${encodeURIComponent(shareCardText(r))}`;
+  return `
+    <div class="promo-result">
+      <div class="${r.noise.isNoise ? 'badge-error' : pass ? 'badge-success' : 'badge-warning'}" style="padding:10px 12px;border-radius:5px;font-size:13px;font-weight:700;">
+        ${r.noise.isNoise ? `系統攔截：${escapeHtml(r.noise.reasonCategory)}` : pass ? `通過品質標準（綜合品質 ${r.scores.overall} 分）` : `品質偏低（綜合品質 ${r.scores.overall} 分，建議交叉查證）`}
+      </div>
+      <div class="time-label" style="font-size:12px;">原標題：<s>${escapeHtml(r.originalTitle)}</s></div>
+      <div class="serif" style="font-size:18px;font-weight:700;">${escapeHtml(r.calmTitle)}</div>
+      ${(r.clickbaitTags || []).length ? `<div class="tag-row">${r.clickbaitTags.map(t => `<span class="badge badge-error">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+      <div class="share-row">
+        <button class="btn btn-sm btn-primary" id="btnMakeCard">製作分享圖卡</button>
+        <a class="btn btn-sm share-line" href="${lineShare}" target="_blank" rel="noopener noreferrer">LINE 分享文字</a>
+        <button class="btn btn-sm" data-jump-tab="analyzer">開啟完整卸妝室</button>
+      </div>
+      <div id="promoCardBox"></div>
+    </div>
+  `;
+}
+
+async function runPromoAnalyze(inputText) {
+  const box = document.getElementById('promoAnalyzeResult');
+  const btn = document.getElementById('btnPromoAnalyze');
+  if (!box) return;
+  btn.disabled = true;
+  btn.textContent = '分析中…';
+  box.innerHTML = '<div class="loading-box" style="border:none;">正在抓取並拆解這則新聞…</div>';
+  try {
+    const urlMatch = inputText.match(/https?:\/\/[^\s"'<>]+/i);
+    const payload = urlMatch
+      ? { url: inputText }
+      : { title: inputText.split('\n')[0].slice(0, 120), body: inputText };
+    const resp = await api('/api/analyze', { method: 'POST', body: JSON.stringify(payload) });
+    const r = resp.result || resp;
+    state.analyzerResult = r;
+    box.innerHTML = renderPromoResult(r);
+    bindPromoResultEvents(r);
+  } catch (err) {
+    box.innerHTML = `<div class="badge-error" style="padding:12px;border-radius:5px;font-size:13px;">${escapeHtml(err.message || '分析失敗，請改用完整卸妝室手動貼上內文。')}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '幫我看這則新聞';
+  }
+}
+
+function bindPromoResultEvents(r) {
+  document.getElementById('btnMakeCard')?.addEventListener('click', async () => {
+    const cardBox = document.getElementById('promoCardBox');
+    const canvas = makeShareCard(r);
+    cardBox.innerHTML = '';
+    canvas.style.width = '100%';
+    canvas.style.border = '1px solid var(--border)';
+    canvas.style.borderRadius = '6px';
+    cardBox.appendChild(canvas);
+    const actions = document.createElement('div');
+    actions.className = 'share-row';
+    actions.innerHTML = `<button class="btn btn-sm btn-primary" id="btnDownloadCard">下載圖卡 PNG</button><button class="btn btn-sm" id="btnShareCard">分享圖卡</button>`;
+    cardBox.appendChild(actions);
+    document.getElementById('btnDownloadCard').addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = 'cheng-news-card.png';
+      a.click();
+    });
+    document.getElementById('btnShareCard').addEventListener('click', async () => {
+      try {
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+        const file = new File([blob], 'cheng-news-card.png', { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], text: shareCardText(r) });
+        } else {
+          showToast('此裝置不支援直接分享圖片，請先下載圖卡再傳到 LINE');
+        }
+      } catch { /* user cancelled */ }
+    });
+  });
+  document.querySelectorAll('#promoAnalyzeResult [data-jump-tab]').forEach(el => {
+    el.addEventListener('click', () => {
+      state.activeTab = 'analyzer';
+      renderNav();
+      renderCurrentView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+}
+
+async function refreshEventFollows() {
+  try {
+    const res = await api('/api/events/following');
+    state.eventFollows = res.follows || [];
+    state.followedClusterIds = new Set(state.eventFollows.map(f => f.clusterId).filter(Boolean));
+    state.unseenTotal = res.totalUnseen || 0;
+    const badge = document.getElementById('eventBellBadge');
+    if (badge) {
+      badge.textContent = state.unseenTotal;
+      badge.style.display = state.unseenTotal > 0 ? 'inline-flex' : 'none';
+    }
+  } catch { /* non-critical */ }
+}
+
+async function toggleEventFollow(clusterId) {
+  const existing = state.eventFollows.find(f => f.clusterId === clusterId);
+  if (existing) {
+    await api(`/api/events/following/${existing.id}`, { method: 'DELETE' });
+    showToast('已取消追蹤這件事');
+  } else {
+    await api('/api/events/follow', { method: 'POST', body: JSON.stringify({ clusterId }) });
+    showToast('已追蹤這件事，有新報導時會通知你');
+  }
+  await refreshEventFollows();
+  renderCurrentView();
+}
+
+function openEventFollowsPanel() {
+  const follows = state.eventFollows;
+  const html = follows.length ? `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      ${follows.map(f => `
+        <div class="card" style="padding:14px;">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
+            <strong class="serif" style="font-size:15px;">${escapeHtml(f.title)}</strong>
+            <button class="btn btn-sm" data-unfollow-event="${f.id}">取消追蹤</button>
+          </div>
+          <div class="time-label" style="font-size:12px;margin:4px 0;">${f.outletCount} 家媒體・${f.spectrumCount} 種立場・共 ${f.memberCount} 篇</div>
+          ${f.newArticles.length ? `
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+              <span class="badge badge-error">新進展 ${f.newArticles.length} 篇</span>
+              ${f.newArticles.map(a => `
+                <button class="service-item" data-follow-article="${a.id}" data-follow-id="${f.id}">
+                  ${escapeHtml(a.title)}<span class="time-label">（${escapeHtml(a.outlet)}・${formatRelativeTime(a.publishedAt)}）</span>
+                </button>
+              `).join('')}
+            </div>
+          ` : '<div class="time-label" style="font-size:12px;">目前沒有新進展</div>'}
+        </div>
+      `).join('')}
+      <button class="btn" id="btnPushTogglePanel">${state.pushState === 'on' ? '推播已開啟（點此關閉）' : '開啟推播通知'}</button>
+    </div>
+  ` : `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <p style="font-size:14px;line-height:1.7;">你還沒有追蹤任何事件。在新聞卡片或文章頁按「追蹤這件事」，之後有新報導時，這裡會出現新進展，開啟推播後手機也會收到通知。</p>
+      <button class="btn" id="btnPushTogglePanel">${state.pushState === 'on' ? '推播已開啟（點此關閉）' : '開啟推播通知'}</button>
+    </div>
+  `;
+  openOverlay('我追蹤的事件', html);
+  document.querySelectorAll('[data-unfollow-event]').forEach(el => {
+    el.addEventListener('click', async () => {
+      await api(`/api/events/following/${el.dataset.unfollowEvent}`, { method: 'DELETE' });
+      await refreshEventFollows();
+      openEventFollowsPanel();
+    });
+  });
+  document.querySelectorAll('[data-follow-article]').forEach(el => {
+    el.addEventListener('click', async () => {
+      const articleId = el.dataset.followArticle;
+      const followId = el.dataset.followId;
+      await api(`/api/events/following/${followId}/seen`, { method: 'POST' }).catch(() => {});
+      await refreshEventFollows();
+      openArticleDetail(articleId);
+    });
+  });
+  document.getElementById('btnPushTogglePanel')?.addEventListener('click', togglePush);
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+
+async function togglePush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      showToast('此瀏覽器不支援推播，請改用 Chrome 或將澄訊加入主畫面');
+      return;
+    }
+    const reg = await navigator.serviceWorker.ready;
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      await api('/api/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: existing.endpoint }) }).catch(() => {});
+      await existing.unsubscribe();
+      state.pushState = 'off';
+      showToast('已關閉推播');
+    } else {
+      const { enabled, publicKey } = await api('/api/push/vapid-public');
+      if (!enabled || !publicKey) {
+        showToast('推播服務尚未啟用');
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        showToast('未取得通知權限，無法開啟推播');
+        return;
+      }
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
+      await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
+      state.pushState = 'on';
+      showToast('推播已開啟：追蹤事件有新進展、重大公共事件時會通知你');
+    }
+    renderCurrentView();
+  } catch (err) {
+    showToast(`推播設定失敗：${err.message}`);
+  }
+}
+
 async function renderHomeOrCategory(catId) {
   const main = document.getElementById('appMain');
   main.innerHTML = '<div class="loading-box">正在載入最新新聞流...</div>';
@@ -358,13 +750,15 @@ async function renderHomeOrCategory(catId) {
     limit: catId === 'home' ? '60' : '48'
   });
 
-  const [feedData, weeklyData, journalistsData, tickerData] = await Promise.all([
+  const [feedData, weeklyData, journalistsData, tickerData, morningData, serviceData] = await Promise.all([
     api(`/api/feed?${params.toString()}`),
     catId === 'home' ? api('/api/weekly') : Promise.resolve({ items: [] }),
     catId === 'home' ? api('/api/journalists?limit=4') : Promise.resolve({ items: [] }),
     catId === 'home' && !state.searchQuery
       ? api('/api/feed?category=home&sort=time&onlyTopJournalists=0&limit=8')
-      : Promise.resolve({ items: [] })
+      : Promise.resolve({ items: [] }),
+    catId === 'home' && !state.searchQuery ? api('/api/morning').catch(() => null) : Promise.resolve(null),
+    catId === 'home' && !state.searchQuery ? api('/api/servicebar').catch(() => null) : Promise.resolve(null)
   ]);
 
   const rawItems = feedData.items || [];
@@ -380,6 +774,12 @@ async function renderHomeOrCategory(catId) {
     }
   } else {
     state.emptyRetries = 0;
+  }
+
+  // Morning digest card + analyzer promo (first screen)
+  if (catId === 'home' && !state.searchQuery && morningData) {
+    html += renderMorningCard(morningData);
+    html += renderAnalyzerPromo();
   }
 
   // Breaking-news ticker (latest first, regardless of quality sort)
@@ -398,6 +798,11 @@ async function renderHomeOrCategory(catId) {
         </div>
       </section>
     `;
+  }
+
+  // 民生服務條
+  if (catId === 'home' && !state.searchQuery && serviceData) {
+    html += renderServiceBar(serviceData);
   }
 
   // Search state banner
@@ -1372,7 +1777,10 @@ async function openArticleDetail(articleId, { push = true } = {}) {
       <!-- 2. Cross-Spectrum Comparison -->
       <section class="card" style="padding:18px;">
         <div style="margin-bottom:12px;">
-          <h2 style="margin:0 0 4px;font-size:15px;">二、跨立場媒體照妖鏡（同事件多方對照）</h2>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h2 style="margin:0 0 4px;font-size:15px;">二、跨立場媒體照妖鏡（同事件多方對照）</h2>
+            ${a.clusterId ? `<button class="btn btn-sm ${state.followedClusterIds.has(a.clusterId) ? 'btn-primary' : ''}" id="btnFollowEventDrawer">${state.followedClusterIds.has(a.clusterId) ? '已追蹤這件事' : '追蹤這件事'}</button>` : ''}
+          </div>
           <p style="margin:0;font-size:12px;color:var(--muted);">
             ${clusterArticles.length >= 2
               ? `系統自動偵測到共有 ${clusterArticles.length} 篇跨來源報導追蹤同一事件，並排檢視各媒體下標與切入差異：`
@@ -1465,6 +1873,12 @@ async function openArticleDetail(articleId, { push = true } = {}) {
     content.querySelector('[data-ov-bookmark]')?.addEventListener('click', async e => {
       await toggleBookmark(e.currentTarget.dataset.ovBookmark);
       openArticleDetail(articleId);
+    });
+    content.querySelector('#btnFollowEventDrawer')?.addEventListener('click', async () => {
+      try {
+        await toggleEventFollow(a.clusterId);
+        openArticleDetail(a.id, { push: false });
+      } catch (err) { showToast(err.message); }
     });
     content.querySelector('[data-copy-link]')?.addEventListener('click', async e => {
       const url = articleShareUrl(e.currentTarget.dataset.copyLink);
@@ -1620,6 +2034,31 @@ function bindFeedEvents() {
     });
   });
 
+  main.querySelectorAll('[data-follow-cluster]').forEach(el => {
+    el.addEventListener('click', async e => {
+      e.stopPropagation();
+      try { await toggleEventFollow(el.dataset.followCluster); } catch (err) { showToast(err.message); }
+    });
+  });
+
+  document.getElementById('promoAnalyzeForm')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const input = document.getElementById('promoAnInput');
+    const text = (input?.value || '').trim();
+    if (!text) { showToast('請先貼上新聞網址'); return; }
+    runPromoAnalyze(text);
+  });
+
+  document.getElementById('btnCopyMorning')?.addEventListener('click', async () => {
+    try {
+      const m = await api('/api/morning');
+      await navigator.clipboard.writeText(m.shareText);
+      showToast('晨間摘要已複製，可貼到 LINE 群組');
+    } catch { showToast('複製失敗，請改用 LINE 分享'); }
+  });
+
+  document.getElementById('btnPushToggle')?.addEventListener('click', togglePush);
+
   main.querySelectorAll('[data-bookmark-id]').forEach(el => {
     el.addEventListener('click', async e => {
       e.stopPropagation();
@@ -1745,6 +2184,34 @@ async function init() {
     renderNav();
     renderCurrentView();
   });
+
+  document.getElementById('btnEventBell')?.addEventListener('click', openEventFollowsPanel);
+
+  // PWA: service worker + install prompt + push state
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').then(async reg => {
+      try {
+        const sub = await reg.pushManager?.getSubscription();
+        state.pushState = sub ? 'on' : 'off';
+      } catch { state.pushState = 'off'; }
+    }).catch(() => {});
+  }
+  let deferredInstall = null;
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    deferredInstall = e;
+    const btn = document.getElementById('btnInstallApp');
+    if (btn) btn.style.display = '';
+  });
+  document.getElementById('btnInstallApp')?.addEventListener('click', async () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    await deferredInstall.userChoice.catch(() => {});
+    deferredInstall = null;
+    document.getElementById('btnInstallApp').style.display = 'none';
+  });
+
+  refreshEventFollows();
 
   document.getElementById('btnOpenNoiseLog').addEventListener('click', () => {
     state.activeTab = 'charter';
