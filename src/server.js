@@ -160,8 +160,13 @@ export function createApp(customDb = null) {
 
   // Meta bootstrap endpoint
   app.get('/api/meta', (_req, res) => {
+    // Follow/bookmark lists are owned by the client and synced via the
+    // user's sync code. These legacy lists are returned once so existing
+    // users' lists migrate into their sync store on first load.
     const followed = db.prepare('SELECT journalist_id FROM user_follows').all().map(r => r.journalist_id);
     const bookmarks = db.prepare('SELECT article_id FROM user_bookmarks').all().map(r => r.article_id);
+    const legacyEventFollows = db.prepare('SELECT cluster_id, canonical_title, known_article_ids, followed_at FROM event_follows').all()
+      .map(r => ({ key: r.cluster_id, clusterId: r.cluster_id, title: r.canonical_title, knownArticleIds: safeJson(r.known_article_ids, []), followedAt: Date.parse(r.followed_at) || Date.now() }));
     const noiseCount = db.prepare('SELECT COUNT(*) as c FROM filtered_noise').get().c;
     const articlesCount = db.prepare('SELECT COUNT(*) as c FROM articles').get().c;
     const journalistsCount = db.prepare('SELECT COUNT(*) as c FROM journalists').get().c;
@@ -189,6 +194,7 @@ export function createApp(customDb = null) {
       demoExample,
       followedJournalists: followed,
       bookmarkedArticles: bookmarks,
+      legacyEventFollows,
       stats: { articlesCount, noiseCount, journalistsCount, clustersCount },
       lastRun,
       llm: getLlmStatus()
@@ -323,11 +329,13 @@ export function createApp(customDb = null) {
     return grams;
   }
   function matchClusterForFollow(follow) {
-    if (follow.cluster_id) {
-      const byId = db.prepare('SELECT * FROM event_clusters WHERE id = ?').get(follow.cluster_id);
+    const clusterId = follow.clusterId || follow.cluster_id || '';
+    const title = follow.title || follow.canonical_title || '';
+    if (clusterId) {
+      const byId = db.prepare('SELECT * FROM event_clusters WHERE id = ?').get(clusterId);
       if (byId) return byId;
     }
-    const target = titleBigrams(follow.canonical_title);
+    const target = titleBigrams(title);
     let best = null;
     let bestScore = 0;
     for (const c of db.prepare('SELECT * FROM event_clusters').all()) {
@@ -339,60 +347,43 @@ export function createApp(customDb = null) {
     }
     return bestScore >= 0.35 ? best : null;
   }
+  // Event follows live on the client (synced via the user's sync code);
+  // the server only computes current status for the follows it is given.
   function followView(follow) {
     const cluster = matchClusterForFollow(follow);
-    const known = new Set(safeJson(follow.known_article_ids, []));
+    const known = new Set(Array.isArray(follow.knownArticleIds) ? follow.knownArticleIds : safeJson(follow.known_article_ids, []));
     let members = [];
     if (cluster) {
       members = db.prepare('SELECT id, calm_title, outlet, spectrum_label, published_at, image_url FROM articles WHERE cluster_id = ? ORDER BY published_at DESC').all(cluster.id);
     }
     const newArticles = members.filter(m => !known.has(m.id)).map(m => ({ id: m.id, title: m.calm_title, outlet: m.outlet, spectrumLabel: m.spectrum_label, publishedAt: m.published_at, imageUrl: m.image_url || '' }));
     return {
-      id: follow.id,
-      clusterId: cluster ? cluster.id : follow.cluster_id,
-      title: cluster ? cluster.canonical_title : follow.canonical_title,
-      category: follow.category,
+      key: follow.key || follow.id || (cluster ? cluster.id : ''),
+      clusterId: cluster ? cluster.id : (follow.clusterId || follow.cluster_id || ''),
+      title: cluster ? cluster.canonical_title : (follow.title || follow.canonical_title || ''),
+      category: cluster ? cluster.category : (follow.category || ''),
       outletCount: cluster ? cluster.outlet_count : 1,
       spectrumCount: cluster ? cluster.spectrum_count : 1,
       memberCount: members.length,
+      memberIds: members.map(m => m.id),
       newArticles,
       unseenCount: newArticles.length,
-      followedAt: follow.followed_at
+      followedAt: follow.followedAt || follow.followed_at || null
     };
   }
 
-  app.get('/api/events/following', (_req, res) => {
-    const follows = db.prepare('SELECT * FROM event_follows ORDER BY followed_at DESC').all();
+  app.post('/api/events/status', (req, res) => {
+    const follows = Array.isArray(req.body?.follows) ? req.body.follows.slice(0, 100) : [];
     const views = follows.map(followView);
     res.json({ follows: views, totalUnseen: views.reduce((s, v) => s + v.unseenCount, 0) });
   });
 
-  app.post('/api/events/follow', (req, res) => {
-    const clusterId = String(req.body?.clusterId || '');
-    const cluster = clusterId ? db.prepare('SELECT * FROM event_clusters WHERE id = ?').get(clusterId) : null;
+  // Resolve a cluster's current member ids (used when a follow is created).
+  app.get('/api/events/cluster/:clusterId', (req, res) => {
+    const cluster = db.prepare('SELECT * FROM event_clusters WHERE id = ?').get(req.params.clusterId);
     if (!cluster) return res.status(404).json({ error: '找不到這個事件' });
-    const existing = db.prepare('SELECT * FROM event_follows WHERE cluster_id = ?').get(clusterId);
-    if (existing) return res.json({ follow: followView(existing) });
-    const memberIds = db.prepare('SELECT id FROM articles WHERE cluster_id = ?').all(clusterId).map(r => r.id);
-    const id = `fol_${crypto.randomBytes(6).toString('hex')}`;
-    const now = new Date().toISOString();
-    db.prepare('INSERT INTO event_follows (id, cluster_id, canonical_title, category, known_article_ids, followed_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, clusterId, cluster.canonical_title, cluster.category, JSON.stringify(memberIds), now, now);
-    const follow = db.prepare('SELECT * FROM event_follows WHERE id = ?').get(id);
-    res.json({ follow: followView(follow) });
-  });
-
-  app.post('/api/events/following/:id/seen', (req, res) => {
-    const follow = db.prepare('SELECT * FROM event_follows WHERE id = ?').get(req.params.id);
-    if (!follow) return res.status(404).json({ error: '找不到追蹤' });
-    const cluster = matchClusterForFollow(follow);
-    const memberIds = cluster ? db.prepare('SELECT id FROM articles WHERE cluster_id = ?').all(cluster.id).map(r => r.id) : safeJson(follow.known_article_ids, []);
-    db.prepare('UPDATE event_follows SET known_article_ids = ?, cluster_id = ?, last_seen_at = ? WHERE id = ?').run(JSON.stringify(memberIds), cluster ? cluster.id : follow.cluster_id, new Date().toISOString(), follow.id);
-    res.json({ ok: true });
-  });
-
-  app.delete('/api/events/following/:id', (req, res) => {
-    db.prepare('DELETE FROM event_follows WHERE id = ?').run(req.params.id);
-    res.json({ ok: true });
+    const memberIds = db.prepare('SELECT id FROM articles WHERE cluster_id = ?').all(cluster.id).map(r => r.id);
+    res.json({ clusterId: cluster.id, title: cluster.canonical_title, category: cluster.category, outletCount: cluster.outlet_count, spectrumCount: cluster.spectrum_count, memberIds });
   });
 
   // ---- Web Push ----
@@ -426,17 +417,31 @@ export function createApp(customDb = null) {
     }
     return sent;
   }
+  async function sendPushToOne(subRow, payload) {
+    try {
+      await webpush.sendNotification(safeJson(subRow.subscription_json, null), JSON.stringify(payload));
+      return true;
+    } catch (err) {
+      if (err.statusCode === 404 || err.statusCode === 410) db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(subRow.endpoint);
+      return false;
+    }
+  }
   async function notifyEventUpdates() {
     if (!(await loadWebpush())) return;
-    // Followed events with new articles
-    for (const f of db.prepare('SELECT * FROM event_follows').all()) {
-      const view = followView(f);
-      if (view.newArticles.length > 0) {
-        const key = `follow:${f.id}:${view.newArticles.map(a => a.id).sort().join(',')}`;
-        const done = db.prepare('SELECT 1 FROM pushed_events WHERE cluster_key = ?').get(key);
-        if (!done) {
-          await sendPushToAll({ title: '追蹤事件有新進展', body: `${view.title}（新增 ${view.newArticles.length} 篇報導）`, url: `/#/article/${view.newArticles[0].id}` });
-          db.prepare('INSERT OR IGNORE INTO pushed_events (cluster_key, pushed_at) VALUES (?, ?)').run(key, new Date().toISOString());
+    // Followed events with new articles — follows arrive with each device's
+    // push subscription (the canonical lists live in the user's sync store).
+    for (const s of db.prepare('SELECT endpoint, subscription_json, follows_json FROM push_subscriptions').all()) {
+      const follows = safeJson(s.follows_json, []);
+      const subKey = crypto.createHash('sha256').update(s.endpoint).digest('hex').slice(0, 12);
+      for (const f of follows) {
+        const view = followView(f);
+        if (view.newArticles.length > 0) {
+          const key = `follow:${subKey}:${view.key}:${view.newArticles.map(a => a.id).sort().join(',')}`;
+          const done = db.prepare('SELECT 1 FROM pushed_events WHERE cluster_key = ?').get(key);
+          if (!done) {
+            await sendPushToOne(s, { title: '追蹤事件有新進展', body: `${view.title}（新增 ${view.newArticles.length} 篇報導）`, url: `/#/article/${view.newArticles[0].id}` });
+            db.prepare('INSERT OR IGNORE INTO pushed_events (cluster_key, pushed_at) VALUES (?, ?)').run(key, new Date().toISOString());
+          }
         }
       }
     }
@@ -457,7 +462,8 @@ export function createApp(customDb = null) {
   app.post('/api/push/subscribe', (req, res) => {
     const sub = req.body?.subscription;
     if (!sub?.endpoint) return res.status(400).json({ error: '缺少訂閱資訊' });
-    db.prepare('INSERT OR REPLACE INTO push_subscriptions (endpoint, subscription_json, created_at) VALUES (?, ?, ?)').run(sub.endpoint, JSON.stringify(sub), new Date().toISOString());
+    const follows = Array.isArray(req.body?.follows) ? req.body.follows.slice(0, 100) : [];
+    db.prepare('INSERT OR REPLACE INTO push_subscriptions (endpoint, subscription_json, follows_json, created_at) VALUES (?, ?, ?, ?)').run(sub.endpoint, JSON.stringify(sub), JSON.stringify(follows), new Date().toISOString());
     res.json({ ok: true, pushEnabled: pushConfigured });
   });
   app.post('/api/push/unsubscribe', (req, res) => {
@@ -490,7 +496,13 @@ export function createApp(customDb = null) {
       where.push('a.is_anonymous = 0 AND COALESCE(j.score, 0) >= 80');
     }
     if (onlyFollowed === '1') {
-      where.push('a.journalist_id IN (SELECT journalist_id FROM user_follows)');
+      const followedIds = String(req.query.followedIds || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 200);
+      if (followedIds.length) {
+        where.push(`a.journalist_id IN (${followedIds.map(() => '?').join(',')})`);
+        params.push(...followedIds);
+      } else {
+        where.push('1 = 0');
+      }
     }
     if (q && String(q).trim()) {
       const pattern = `%${String(q).trim()}%`;
@@ -561,11 +573,12 @@ export function createApp(customDb = null) {
   // AI Weekly Curated Deep-Dive Features
   app.get('/api/weekly', (req, res) => {
     const onlySaved = req.query.onlySaved === '1';
+    const savedIds = String(req.query.savedIds || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 200);
     const sql = onlySaved
-      ? `SELECT a.* FROM articles a INNER JOIN user_bookmarks b ON a.id = b.article_id ORDER BY a.weekly_ai_score DESC, a.published_at DESC LIMIT 30`
+      ? `SELECT * FROM articles WHERE id IN (${savedIds.map(() => '?').join(',') || "''"}) ORDER BY weekly_ai_score DESC, published_at DESC LIMIT 30`
       : `SELECT * FROM articles WHERE is_weekly_feature = 1 ORDER BY weekly_ai_score DESC, published_at DESC LIMIT 48`;
 
-    let rows = db.prepare(sql).all();
+    let rows = onlySaved ? db.prepare(sql).all(...savedIds) : db.prepare(sql).all();
     if (!onlySaved) {
       // Cap per-outlet presence so one source cannot flood the weekly selection
       const perOutlet = new Map();
