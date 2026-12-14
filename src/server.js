@@ -7,7 +7,7 @@ import { getDb } from './db/database.js';
 import { CATEGORIES, CATEGORY_MAP } from './config/categories.js';
 import { NEWS_SOURCES } from './config/sources.js';
 import { runFullIngestion, fetchUrlMetadata } from './services/ingestionService.js';
-import { analyzeArticle } from './services/newsAnalyzer.js';
+import { analyzeArticle, desensationalizeTitle } from './services/newsAnalyzer.js';
 import { getLlmStatus, enhanceAnalysisWithLlm } from './services/llmEnhancer.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -167,9 +167,22 @@ export function createApp(customDb = null) {
     const clustersCount = db.prepare('SELECT COUNT(*) as c FROM event_clusters').get().c;
     const lastRun = db.prepare('SELECT * FROM ingest_runs ORDER BY id DESC LIMIT 1').get() || null;
 
+    // Title-restoration demo: a real intercepted sensational headline, restored by the same rules
+    let demoExample = null;
+    const noiseRows = db.prepare('SELECT original_title, outlet FROM filtered_noise ORDER BY filtered_at DESC LIMIT 40').all();
+    for (const n of noiseRows) {
+      if (!n.original_title || n.original_title.length < 12) continue;
+      const { calmTitle, clickbaitTags } = desensationalizeTitle(n.original_title, '');
+      if (clickbaitTags.length > 0 && calmTitle !== n.original_title && calmTitle.length >= 8) {
+        demoExample = { originalTitle: n.original_title, calmTitle, tags: clickbaitTags, outlet: n.outlet };
+        break;
+      }
+    }
+
     res.json({
       categories: CATEGORIES,
       sourcesCount: NEWS_SOURCES.length,
+      demoExample,
       followedJournalists: followed,
       bookmarkedArticles: bookmarks,
       stats: { articlesCount, noiseCount, journalistsCount, clustersCount },
