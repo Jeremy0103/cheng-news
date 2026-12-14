@@ -185,6 +185,11 @@ export function initSchema(db) {
   if (!articleColumns.includes('image_url')) {
     db.exec("ALTER TABLE articles ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
   }
+  // Migration: push subscriptions carry the device's event-follow snapshot
+  const pushColumns = db.prepare("PRAGMA table_info(push_subscriptions)").all().map(c => c.name);
+  if (!pushColumns.includes('follows_json')) {
+    db.exec("ALTER TABLE push_subscriptions ADD COLUMN follows_json TEXT NOT NULL DEFAULT '[]'");
+  }
 
   // Seed initial public editorial transparency logs if empty
   const existingLogs = db.prepare('SELECT COUNT(*) as c FROM correction_logs').get();
