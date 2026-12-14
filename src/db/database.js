@@ -59,7 +59,8 @@ export function initSchema(db) {
       read_minutes INTEGER NOT NULL DEFAULT 3,
       cluster_id TEXT,
       image_url TEXT NOT NULL DEFAULT '',
-      source_section TEXT NOT NULL DEFAULT ''
+      source_section TEXT NOT NULL DEFAULT '',
+      title_rewritten INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE INDEX IF NOT EXISTS idx_articles_category ON articles(category);
@@ -188,6 +189,9 @@ export function initSchema(db) {
   }
   if (!articleColumns.includes('source_section')) {
     db.exec("ALTER TABLE articles ADD COLUMN source_section TEXT NOT NULL DEFAULT ''");
+  }
+  if (!articleColumns.includes('title_rewritten')) {
+    db.exec("ALTER TABLE articles ADD COLUMN title_rewritten INTEGER NOT NULL DEFAULT 0");
   }
   // Migration: push subscriptions carry the device's event-follow snapshot
   const pushColumns = db.prepare("PRAGMA table_info(push_subscriptions)").all().map(c => c.name);
