@@ -371,6 +371,17 @@ async function renderHomeOrCategory(catId) {
   const items = groupClusterItems(rawItems);
   let html = '';
 
+  // Fresh deploy: first ingestion may still be running — auto-refresh until articles arrive
+  if (catId === 'home' && !state.searchQuery && rawItems.length === 0) {
+    state.emptyRetries = (state.emptyRetries || 0) + 1;
+    if (state.emptyRetries <= 8) {
+      setTimeout(() => { if (state.activeTab === 'home') renderCurrentView(); }, 6000);
+      html += `<div class="card loading-box">正在同步最新新聞，稍候自動載入…（第 ${state.emptyRetries} 次確認）</div>`;
+    }
+  } else {
+    state.emptyRetries = 0;
+  }
+
   // Breaking-news ticker (latest first, regardless of quality sort)
   if (catId === 'home' && !state.searchQuery && (tickerData.items || []).length > 0) {
     const tickerItems = groupClusterItems(tickerData.items).slice(0, 6);
