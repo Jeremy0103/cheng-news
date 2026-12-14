@@ -13,6 +13,7 @@ import {
 import { rebuildEventClusters, rebuildJournalistScores } from '../src/services/ingestionService.js';
 import { createApp } from '../src/server.js';
 import { CATEGORY_MAP } from '../src/config/categories.js';
+import { validateRewrittenTitle } from '../src/services/llmEnhancer.js';
 
 test('RSS & Atom XML parser extracts valid entries and skips empty placeholders', () => {
   const sampleAtom = `
@@ -329,6 +330,25 @@ test('Category classifier fixes common misplacements', () => {
   assert.equal(classifyCategory('彰化月影燈季登場 火舞團演出', '燈季活動吸引遊客', [], 'sports', 'cna-all'), 'culture');
   assert.equal(classifyCategory('四語共響美食音樂祭兩廳院登場 促進東南亞文化交流', '美食音樂祭活動', [], 'politics', 'pts-all'), 'culture');
   assert.equal(classifyCategory('葉浩／戰爭從來不是道德真空──戰爭威脅下重讀華瑟的《正義與不正義的戰爭》', '政治共同體的自決責任', [], 'env', 'twreporter'), 'politics');
+});
+
+test('Plain-title rewriting: validation and rule fallback', () => {
+  // LLM rewrite validation: banned words, invented numbers, punctuation hooks
+  assert.equal(validateRewrittenTitle('台中一中商圈平價義大利麵店「養機場」宣布1月停業', '獨／台中平價義大利麵「養機場」一中店1月停業！網友：青春的回憶', '台中一中商圈平價義大利麵店宣布停業'), true);
+  assert.equal(validateRewrittenTitle('震驚！台中義大利麵店停業', '台中義大利麵店停業', ''), false);
+  assert.equal(validateRewrittenTitle('台股大漲999點創新高', '台股早盤漲逾800點', '台股早盤漲逾800點'), false);
+  assert.equal(validateRewrittenTitle('台股早盤上漲逾800點', '台股早盤漲逾800點', ''), true);
+  assert.equal(validateRewrittenTitle('這件事背後原因曝光', '某事件引發討論', ''), false);
+  assert.equal(validateRewrittenTitle('高雄46歲男子卸貨時遭夾擊身亡', '快訊／高雄驚悚車禍！46歲男路邊卸貨遭夾殺...「臟器外露」慘死', '高雄一名46歲男子卸貨時遭夾擊身亡'), true);
+  assert.equal(validateRewrittenTitle('教召改為每年14天引發批評，民進黨團籲國防部完善補償機制', '教召改1年14天挨批評擾民 民進黨團呼籲國防部完善補償機制', ''), true);
+
+  // Rule fallback always cleans clickbait devices, even without detected tags
+  const cleaned = desensationalizeTitle('快訊／高雄驚悚車禍！46歲男路邊卸貨遭夾殺...「臟器外露」慘死[影]', '');
+  assert.ok(!cleaned.calmTitle.includes('！') && !cleaned.calmTitle.includes('[影]') && !cleaned.calmTitle.includes('快訊'));
+  const plain = desensationalizeTitle('世界盃5人制棒球賽台灣擊敗古巴 奪隊史首冠', '');
+  assert.equal(plain.calmTitle, '世界盔5人制棒球賽台灣擊敗古巴 奪隊史首冠'.replace('盔', '盃'));
+  const q = desensationalizeTitle('台股真的沒救了嗎？', '');
+  assert.ok(!/[？?]$/.test(q.calmTitle));
 });
 
 test('Journalist extraction rejects non-person desk entities', () => {
