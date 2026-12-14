@@ -595,7 +595,7 @@ function renderMorningCard(m) {
       <div class="morning-head">
         <div>
           <div class="morning-greet">${escapeHtml(m.greeting)}澄訊 <span class="time-label">${escapeHtml(m.dateLabel)}</span></div>
-          <div class="morning-weather">${m.weatherLine.split('・').map(seg => `<span class="mw-seg">${escapeHtml(seg)}</span>`).join('・')}</div>
+          <div class="morning-weather">${m.weatherLine.split('・').map(seg => `<span class="mw-seg">${escapeHtml(seg)}</span>`).join('')}</div>
         </div>
         <div class="morning-actions">
           <a class="btn btn-sm share-line" href="${lineShare}" target="_blank" rel="noopener noreferrer">LINE 分享摘要</a>
