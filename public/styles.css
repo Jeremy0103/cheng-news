@@ -1438,3 +1438,13 @@ html, body { overflow-x: clip; }
   .main-nav { padding-right: 26px; }
 }
 .morning-yesterday .text-link { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+
+/* ---- Mobile fixes round 3 (2026-12-14) ---- */
+.mw-seg { white-space: nowrap; }
+.weather-chip { white-space: nowrap; }
+@media (max-width: 720px) {
+  .utility-inner { padding: 6px 12px 4px; }
+  .utility-right { padding: 0 2px 2px; scroll-padding-inline: 2px; }
+  .ticker-items { padding-right: 30px; }
+  .ticker-item { max-width: 76vw; }
+}

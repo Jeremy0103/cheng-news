@@ -595,7 +595,7 @@ function renderMorningCard(m) {
       <div class="morning-head">
         <div>
           <div class="morning-greet">${escapeHtml(m.greeting)}澄訊 <span class="time-label">${escapeHtml(m.dateLabel)}</span></div>
-          <div class="morning-weather">${escapeHtml(m.weatherLine)}</div>
+          <div class="morning-weather">${m.weatherLine.split('・').map(seg => `<span class="mw-seg">${escapeHtml(seg)}</span>`).join('・')}</div>
         </div>
         <div class="morning-actions">
           <a class="btn btn-sm share-line" href="${lineShare}" target="_blank" rel="noopener noreferrer">LINE 分享摘要</a>
@@ -654,7 +654,7 @@ function renderServiceBar(s) {
     <section class="card service-bar" aria-label="民生服務">
       <div class="service-weather">
         <span class="service-label">天氣</span>
-        ${(s.weather || []).map(w => `<span class="weather-chip">${escapeHtml(w.city)} ${escapeHtml(w.text)} ${w.lo}–${w.hi}°C${w.precipProb != null ? `・降雨 ${w.precipProb}%` : ''}</span>`).join('')}
+        ${(s.weather || []).map(w => `<span class="weather-chip">${escapeHtml(w.city)} ${escapeHtml(w.text)} ${w.lo}–${w.hi}°C${w.precipProb != null ? ` 降雨${w.precipProb}%` : ''}</span>`).join('')}
       </div>
       ${groupHtml('weather', '警報')}
       ${groupHtml('traffic', '交通')}
