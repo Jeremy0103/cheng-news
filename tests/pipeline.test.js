@@ -12,6 +12,7 @@ import {
 } from '../src/services/newsAnalyzer.js';
 import { rebuildEventClusters, rebuildJournalistScores } from '../src/services/ingestionService.js';
 import { createApp } from '../src/server.js';
+import { CATEGORY_MAP } from '../src/config/categories.js';
 
 test('RSS & Atom XML parser extracts valid entries and skips empty placeholders', () => {
   const sampleAtom = `
@@ -85,7 +86,7 @@ test('Category classifier routes education, sports, culture, and local warm stor
   assert.equal(classifyCategory('台灣獨立樂團赴東京音樂節巡演觀察', '電影與音樂文化'), 'culture');
   assert.equal(classifyCategory('屏東行動圖書車 15 年：退休司機守護偏鄉閱讀', '地方職人與志工'), 'local');
   // Fire/disaster must NOT go into local warm stories
-  assert.equal(classifyCategory('新北中和鐵皮屋大火尋獲遺體', '消防人員現場搜救', [], 'local'), 'env');
+  assert.equal(classifyCategory('新北中和鐵皮屋大火尋獲遺體', '消防人員現場搜救', [], 'local'), 'society');
 });
 
 test('De-clickbaiter strips sensational prefixes/emotion words and tags techniques', () => {
@@ -399,4 +400,13 @@ test('Batch2 APIs: servicebar, morning digest, event follows, push subscribe', a
   } finally {
     server.close();
   }
+});
+
+test('Society category: incidents and disputes route to society, local stories stay local', () => {
+  assert.equal(classifyCategory('台中大遠百偷拍狼！22歲日籍男聲押', '', [], 'local', 'ltn-life'), 'society');
+  assert.equal(classifyCategory('高雄醫美診所休診引消費者恐慌 衛生局介入查察', '', [], 'local', 'cna-life'), 'society');
+  assert.equal(classifyCategory('她拒檢遭噴辣椒水、電擊倒地！執法影片惹議', '', [], 'local', 'ebc-realtime'), 'society');
+  assert.equal(classifyCategory('新竹縣表揚典範志工 服務時數高達7萬小時', '', [], 'local', 'ltn-life'), 'local');
+  assert.equal(CATEGORY_MAP.local.label, '地方與人文');
+  assert.equal(CATEGORY_MAP.society.label, '社會');
 });
