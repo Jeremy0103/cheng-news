@@ -132,6 +132,26 @@ test('Category classifier regression: 2026-12-14 misplacement audit cases', () =
   for (const [title, expected] of cases) {
     assert.equal(classifyCategory(title, '', [], 'env', ''), expected, title);
   }
+  const cases2 = [
+    ['旗山里長當選人遭圍毆，嫌犯1至5萬交保：司法如何接住熟人社會的恐懼？', 'society'],
+    ['英國防災意識抬頭 民間出現儲備物資潮', 'env'],
+    ['美聯準會官員卡西卡里：未見AI產業完全泡沫化跡象', 'finance'],
+    ['遊戲帶旺 Switch 2 日本銷量飆增 1.7 倍、PS5 翻倍', 'culture'],
+    ['《健康，從腳掌開始！》：膝蓋痛、足弓塌陷，元兇竟是「太平坦的路面」？', 'culture'],
+    ['葉浩／戰爭從來不是道德真空──戰爭威脅下重讀華瑟的《正義與不正義的戰爭》（上）', 'politics'],
+    ['天文台只有9個人？台灣天文研究最難的不是宇宙而是這個！', 'tech'],
+    ['澎湖文史專家高啟進老師逝世 澎湖縣政府特頒褒揚狀', 'culture'],
+    ['「Taiwan」登世界衛生組織文件 年輕病友協會倡議獲採納', 'env'],
+    ['以色列新總理擬赴美會川普 外長宣布與西班牙愛爾蘭修復關係', 'world'],
+    ['LTN投票箱》台北車站禁「坐躺臥」新規定 你的看法是？', 'politics'],
+    ['神救援！海巡上尉休假買鹹酥雞 路見警匪追逐勇擒嫌犯', 'society'],
+    ['歷史建築彰化梨春園修復彩繪竣工 北管傳承再添亮點', 'local']
+  ];
+  for (const [title, expected] of cases2) {
+    assert.equal(classifyCategory(title, '', [], 'env', ''), expected, title);
+  }
+  assert.equal(evaluateNoiseFilter('神秘人砸120萬買下Dior外套回贈！網瘋猜老公出手 賈永婕回應了', '').isNoise, true);
+  assert.equal(evaluateNoiseFilter('2027轉型年來了！命理師示警「3種人」恐被市場淘汰', '').isNoise, true);
   // Idol dating gossip and promos are noise, not world/culture news
   assert.equal(evaluateNoiseFilter('爆約會「大11歲日男星」！21歲乃木坂46成員急道歉：將暫停工作', '').isNoise, true);
   assert.equal(evaluateNoiseFilter('男友生日當天缺席粉絲活動！人氣女團成員爆熱戀大10歲男星 下場曝光', '').isNoise, true);
