@@ -49,6 +49,7 @@ function whyItMatters(row) {
   if (row.category === 'society') return '涉及公共安全與權益保障的事件進展';
   if (row.category === 'world') return '牽動區域局勢與台灣的對外關係';
   if (row.category === 'tech') return '科技產業與生活應用的最新變化';
+  if (row.category === 'consumer') return '牽動購車、購屋與日常消費的價格與選擇';
   return '值得花三分鐘了解的公共議題';
 }
 
