@@ -639,6 +639,32 @@ function renderAnalyzerPromo() {
   `;
 }
 
+let geoPromise = null;
+function getGeoCoords() {
+  if (geoPromise) return geoPromise;
+  geoPromise = new Promise(resolve => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('cheng_geo') || 'null');
+      if (saved && Date.now() - saved.at < 24 * 3600 * 1000) return resolve(saved);
+    } catch { /* ignore */ }
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        const g = { lat: pos.coords.latitude, lon: pos.coords.longitude, at: Date.now() };
+        try { localStorage.setItem('cheng_geo', JSON.stringify(g)); } catch { /* ignore */ }
+        resolve(g);
+      },
+      () => resolve(null),
+      { timeout: 6000, maximumAge: 3600000 }
+    );
+  });
+  return geoPromise;
+}
+async function geoQuery() {
+  const g = await getGeoCoords().catch(() => null);
+  return g ? `?lat=${g.lat.toFixed(4)}&lon=${g.lon.toFixed(4)}` : '';
+}
+
 function renderServiceBar(s) {
   const groupHtml = (key, label) => {
     const items = (s.groups && s.groups[key]) || [];
@@ -650,11 +676,19 @@ function renderServiceBar(s) {
       </div>
     `;
   };
+  const w = s.weather;
+  const weatherHtml = w ? `
+        <span class="weather-chip weather-main">${escapeHtml(w.place)} ${escapeHtml(w.text)} ${w.temp}°C</span>
+        <span class="weather-chip">今日 ${w.lo}–${w.hi}°C</span>
+        ${w.precipProb != null ? `<span class="weather-chip">降雨機率 ${w.precipProb}%</span>` : ''}
+        ${w.humidity != null ? `<span class="weather-chip">濕度 ${w.humidity}%</span>` : ''}
+        ${w.wind != null ? `<span class="weather-chip">風速 ${w.wind} km/h</span>` : ''}
+        ${w.source !== 'gps' ? `<button class="text-link" id="btnUseGps" title="使用裝置定位取得所在地天氣">使用精確定位</button>` : ''}` : '<span class="weather-chip">天氣資料暫時無法取得</span>';
   return `
     <section class="card service-bar" aria-label="民生服務">
       <div class="service-weather">
         <span class="service-label">天氣</span>
-        ${(s.weather || []).map(w => `<span class="weather-chip">${escapeHtml(w.city)} ${escapeHtml(w.text)} ${w.lo}–${w.hi}°C${w.precipProb != null ? ` 降雨${w.precipProb}%` : ''}</span>`).join('')}
+        ${weatherHtml}
       </div>
       ${groupHtml('weather', '警報')}
       ${groupHtml('traffic', '交通')}
@@ -1066,8 +1100,8 @@ async function renderHomeOrCategory(catId) {
     catId === 'home' && !state.searchQuery
       ? api('/api/feed?category=home&sort=time&onlyTopJournalists=0&limit=8')
       : Promise.resolve({ items: [] }),
-    catId === 'home' && !state.searchQuery ? api('/api/morning').catch(() => null) : Promise.resolve(null),
-    catId === 'home' && !state.searchQuery ? api('/api/servicebar').catch(() => null) : Promise.resolve(null)
+    catId === 'home' && !state.searchQuery ? geoQuery().then(q => api(`/api/morning${q}`)).catch(() => null) : Promise.resolve(null),
+    catId === 'home' && !state.searchQuery ? geoQuery().then(q => api(`/api/servicebar${q}`)).catch(() => null) : Promise.resolve(null)
   ]);
 
   const rawItems = feedData.items || [];
@@ -2331,6 +2365,18 @@ async function toggleBookmark(articleId) {
 function bindFeedEvents() {
   const main = document.getElementById('appMain');
 
+  const gpsBtn = main.querySelector('#btnUseGps');
+  if (gpsBtn) {
+    gpsBtn.addEventListener('click', () => {
+      try { localStorage.removeItem('cheng_geo'); } catch { /* ignore */ }
+      geoPromise = null;
+      getGeoCoords().then(g => {
+        if (g) renderCurrentView();
+        else showToast('無法取得定位，天氣將依網路位置推估', 'info');
+      });
+    });
+  }
+
   main.querySelectorAll('[data-stop-prop]').forEach(el => {
     el.addEventListener('click', e => e.stopPropagation());
   });
@@ -2370,7 +2416,7 @@ function bindFeedEvents() {
 
   document.getElementById('btnCopyMorning')?.addEventListener('click', async () => {
     try {
-      const m = await api('/api/morning');
+      const m = await api(`/api/morning${await geoQuery()}`);
       await navigator.clipboard.writeText(m.shareText);
       showToast('晨間摘要已複製，可貼到 LINE 群組');
     } catch { showToast('複製失敗，請改用 LINE 分享'); }

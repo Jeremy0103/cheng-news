@@ -1503,3 +1503,16 @@ html, body { overflow-x: clip; }
 
 /* ---- Mobile fixes round 7 (2026-12-14): nav gutter width ---- */
 .main-nav { width: calc(100% - 36px); }
+
+/* ---- Local weather (2026-12-14) ---- */
+.weather-main { font-weight: 700; color: var(--accent); border-color: var(--accent); }
+.text-link {
+  background: none;
+  border: none;
+  padding: 6px 4px;
+  min-height: 44px;
+  font-size: calc(12px * var(--font-scale, 1));
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
