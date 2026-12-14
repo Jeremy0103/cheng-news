@@ -1418,3 +1418,23 @@ button, input, textarea, select {
   .weather-chip { font-size: calc(13px * var(--font-scale, 1)); padding: 4px 10px; }
   .service-bar { padding: 10px 12px; }
 }
+
+/* ---- Mobile overflow fixes round 2 (2026-12-14) ---- */
+html, body { overflow-x: clip; }
+.morning-yesterday { overflow-wrap: anywhere; }
+.morning-card, .service-bar, .ticker-bar, .analyzer-promo { max-width: 100%; }
+.promo-form input { min-width: 0; box-sizing: border-box; }
+@media (max-width: 720px) {
+  .utility-inner { min-width: 0; }
+  .utility-right { max-width: 100%; min-width: 0; }
+  .header-actions { flex-wrap: wrap; }
+  .search-box { flex: 1 1 100%; min-width: 0; }
+  .search-box input { width: 100%; min-width: 0; box-sizing: border-box; }
+  .ticker-items { min-width: 0; }
+  .ticker-item { flex: 0 0 auto; max-width: 82vw; }
+  .ticker-time { white-space: nowrap; flex-shrink: 0; }
+  .weather-chip { font-size: calc(12.5px * var(--font-scale, 1)); padding: 3px 8px; }
+  .service-weather { gap: 6px; }
+  .main-nav { padding-right: 26px; }
+}
+.morning-yesterday .text-link { white-space: normal; text-align: left; overflow-wrap: anywhere; }
