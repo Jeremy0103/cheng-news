@@ -79,3 +79,134 @@ export async function enhanceAnalysisWithLlm(title, body, baselineResult) {
     return { ...baselineResult, llmUsed: false, llmProvider: 'local-nlp-fallback' };
   }
 }
+
+/**
+ * 全站標題平實改寫：以批次方式呼叫 Gemini，把每篇新聞標題改寫成符合
+ * 新聞倫理的平實版本。改寫結果需通過 validateRewrittenTitle 檢查
+ * （禁用聳動詞、數字不得超出原文、長度與繁體檢查），不合格者退回
+ * 規則式清理。LLM 不可用或額度用盡時整批回傳空結果，由呼叫端後備。
+ */
+const REWRITE_BANNED = [
+  '震驚', '傻眼', '崩潰', '驚呆', '嚇傻', '看傻', '淚崩', '完蛋', '沒救', '曝光', '揭密',
+  '真相大白', '竟然', '沒想到', '炸鍋', '氣炸', '怒轟', '狂酸', '狠嗆', '痛批', '開砲',
+  '下場', '這招', '這東西', '這件事', '背後原因', '原因曝光', '原因揭曉', '結局曝光',
+  '神逆轉', '大洗牌', '打趴', '橫空出世', '網友', '全網', '外媒驚呆', '日網', '韓網',
+  '慘死', '慘了', '驚悚', '恐怖', '太扯', '洋蔥', '慎入', '小心', '注意了', '快看',
+  '不看後悔', '必看', '瘋傳', '熱議', '引爆', '轟動', '超狂', '狂推', '爆紅'
+];
+const SIMPLIFIED_MARKERS = ['这', '个', '们', '国', '时', '过', '还', '进', '远', '运', '车', '马', '门', '问', '间', '开', '关', '闻', '阅', '乐', '书', '长', '万', '与', '为', '无', '发', '现', '后', '里', '点', '头', '边', '达', '选', '适', '递', '迟', '逊', '逻', '郁', '郑', '邓', '赵', '钱', '孙', '刘', '张', '黄', '吴', '杨', '韩', '叶', '吕', '萧', '冯', '蒋', '贾', '魏', '薛', '闫', '谭', '廖', '邹', '陆', '郝', '钟', '谭', '汤', '黎', '贺', '赖', '龚', '龙', '凤', '桥', '滨', '汇', '园', '场', '庙', '岭', '芦', '岛', '屿', '盐', '东', '门', '庆', '丰', '乐', '云', '丽', '宝', '华', '兴', '义', '兰', '罗', '苏', '陈'];
+
+function extractNumbers(text = '') {
+  const normalized = String(text).replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/,/g, '');
+  return (normalized.match(/\d+(?:\.\d+)?/g) || []).map(n => String(parseFloat(n)));
+}
+
+export function validateRewrittenTitle(rewritten = '', originalTitle = '', summary = '') {
+  const t = String(rewritten || '').trim();
+  if (t.length < 6 || t.length > 60) return false;
+  if (/[！!？?]$/.test(t)) return false;
+  if (/[！!]/.test(t)) return false;
+  for (const w of REWRITE_BANNED) {
+    if (t.includes(w)) return false;
+  }
+  for (const ch of SIMPLIFIED_MARKERS) {
+    if (t.includes(ch)) return false;
+  }
+  const allowed = new Set([...extractNumbers(originalTitle), ...extractNumbers(summary)]);
+  for (const n of extractNumbers(t)) {
+    if (!allowed.has(n)) return false;
+  }
+  return true;
+}
+
+const REWRITE_PROMPT = `你是台灣新聞編輯，負責把新聞標題改寫成符合新聞學倫理的平實版本。逐則改寫以下標題，嚴守規則：
+
+1. 交代清楚：誰（用具體名稱或身分，不用「他／她／這名男子」等模糊指稱，除非摘要未具名）、做什麼、結果或影響。
+2. 只用原標題與摘要出現的事實，不推論、不補未提及的數字或結論；數字、日期、人名、機構名、比分照錄。
+3. 不用情緒與聳動詞：震驚、傻眼、崩潰、怒、狂、狠、爆（爆炸／爆發除外）、驚呆、淚崩、完蛋、沒救、慘死、驚悚。
+4. 不用懸念與釣魚手法：曝光、揭密、真相、原因曝光、這招、這東西、背後原因、結局、下場、竟然、沒想到。
+5. 不用問句與驚嘆號；不用「網友」反應當新聞主體（除非新聞主體就是輿論反應）。
+6. 觀點型標題保留觀點歸屬（「某人認為／指出…」），不把意見寫成事實；批評用中性動詞（批評、質疑、呼籲），不用痛批、怒嗆、開砲。
+7. 原標題已平實者，僅微調標點與贅字，不改變用詞與事實。
+8. 長度以 12–40 字為原則，最多 48 字；繁體中文、台灣用語；專有名詞與引號內的正式名稱保留。
+9. 體育賽事保留比分與勝負；財經保留指數、漲跌與金額數字。
+
+範例：
+原標題：台股出現「罕見現象」！阮慕驊訝異密集程度超越金融海嘯：30年沒見過
+改寫：阮慕驊：台股近期走勢罕見，密集程度逾30年未見
+原標題：獨／台中平價義大利麵「養機場」一中店1月停業！網友：青春的回憶
+改寫：台中一中商圈平價義大利麵店「養機場」宣布1月停業
+原標題：教召改1年14天挨批評擾民 民進黨團呼籲國防部完善補償機制
+改寫：教召改為每年14天引發批評，民進黨團籲國防部完善補償機制
+原標題：快訊／高雄驚悚車禍！46歲男路邊卸貨遭夾殺...「臟器外露」慘死
+改寫：高雄46歲男子卸貨時遭夾擊身亡
+原標題：世界盃5人制棒球賽台灣擊敗勁敵古巴 抱回隊史首冠[影]
+改寫：世界盃5人制棒球賽：台灣擊敗古巴，奪隊史首冠
+原標題：學者看央行17日升息半碼機率高 房市管制維持審慎基調
+改寫：學者：央行17日升息半碼機率高，房市管制維持審慎
+
+回傳純 JSON 陣列（不要 markdown code fence），格式：[{"id":"...","calmTitle":"..."}]
+待改寫標題（JSON）：`;
+
+let rewriteCallsToday = 0;
+let rewriteDayKey = '';
+const REWRITE_DAILY_CAP = 400;
+
+async function callGeminiJson(prompt) {
+  const status = getLlmStatus();
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${status.model}:generateContent?key=${process.env.GEMINI_API_KEY}`;
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+    })
+  });
+  if (!resp.ok) {
+    const err = new Error(`Gemini HTTP ${resp.status}`);
+    err.status = resp.status;
+    throw err;
+  }
+  const data = await resp.json();
+  return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+}
+
+export async function rewriteTitlesBatch(items = []) {
+  const status = getLlmStatus();
+  const results = new Map();
+  if (!status.enabled || status.provider !== 'gemini' || items.length === 0) return results;
+  const dayKey = new Date().toISOString().slice(0, 10);
+  if (dayKey !== rewriteDayKey) { rewriteDayKey = dayKey; rewriteCallsToday = 0; }
+
+  const BATCH = 20;
+  const batches = [];
+  for (let i = 0; i < items.length; i += BATCH) batches.push(items.slice(i, i + BATCH));
+
+  let cursor = 0;
+  let rateLimited = false;
+  async function worker() {
+    while (cursor < batches.length && !rateLimited) {
+      if (rewriteCallsToday >= REWRITE_DAILY_CAP) return;
+      const batch = batches[cursor++];
+      const payload = batch.map(it => ({ id: it.id, title: it.title, summary: String(it.summary || '').slice(0, 220) }));
+      try {
+        rewriteCallsToday++;
+        const raw = await callGeminiJson(REWRITE_PROMPT + JSON.stringify(payload));
+        const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
+        if (Array.isArray(parsed)) {
+          for (const row of parsed) {
+            const src = batch.find(b => b.id === row.id);
+            if (src && validateRewrittenTitle(row.calmTitle, src.title, src.summary)) {
+              results.set(src.id, String(row.calmTitle).trim());
+            }
+          }
+        }
+      } catch (e) {
+        if (e.status === 429) rateLimited = true;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, batches.length) }, () => worker()));
+  return results;
+}

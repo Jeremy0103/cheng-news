@@ -459,6 +459,21 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
     tags.push('驚嘆號煽動');
   }
 
+  // Baseline cleanup applied to every title (also the fallback when the
+  // LLM rewrite is unavailable): strip media tags, sensational prefixes
+  // and punctuation hooks so no displayed title keeps clickbait devices.
+  calm = calm
+    .replace(/\[(影|圖|影片|照片|圖輯)\]/g, '')
+    .replace(/^(獨／|獨家／|快訊／|快訊：|直擊／|特稿／|影／|圖／|影音／)/, '')
+    .replace(/^(快訊|獨家|突發|震撼|重磅|直擊|曝光|注意|驚|太扯|傻眼|洋蔥慎入|完蛋了)[！!／/：:\s]+/, '')
+    .replace(/[！!]+/g, '：')
+    .replace(/[？?](?=[^？?\s])/g, '：')
+    .replace(/\.\.\.|…+/g, '')
+    .replace(/：+/g, '：')
+    .replace(/：$/, '')
+    .trim();
+  if (/[？?]$/.test(calm)) calm = calm.replace(/嗎[？?]$/, '').replace(/[？?]$/, '').trim();
+
   // Calm replacement rules for sensational phrasing
   if (tags.length > 0) {
     calm = calm

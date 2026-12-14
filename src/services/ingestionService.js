@@ -3,6 +3,7 @@ import { NEWS_SOURCES } from '../config/sources.js';
 import { BEAT_WEIGHTS, CATEGORY_MAP } from '../config/categories.js';
 import { fetchFeed, stripHtml } from './rssParser.js';
 import { analyzeArticle } from './newsAnalyzer.js';
+import { rewriteTitlesBatch } from './llmEnhancer.js';
 
 const CJK_STOPWORDS = new Set([
   '中央', '央社', '社記', '記者', '台北', '新北', '高雄', '台中', '台灣', '報導',
@@ -407,14 +408,14 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
       journalist_id, journalist_name, is_anonymous,
       public_value_score, verify_score, title_honesty_score, balance_score, depth_score, overall_quality_score,
       source_breakdown, xray_segments, missing_angles, facts, primary_sources,
-      is_weekly_feature, weekly_ai_score, weekly_briefing, read_minutes, image_url, source_section
+      is_weekly_feature, weekly_ai_score, weekly_briefing, read_minutes, image_url, source_section, title_rewritten
     ) VALUES (
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?, ?, ?
     )
     ON CONFLICT(url) DO UPDATE SET
       category = excluded.category,
@@ -441,6 +442,7 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
       read_minutes = excluded.read_minutes,
       image_url = COALESCE(NULLIF(excluded.image_url, ''), articles.image_url),
       source_section = COALESCE(NULLIF(excluded.source_section, ''), articles.source_section),
+      title_rewritten = MAX(excluded.title_rewritten, articles.title_rewritten),
       fetched_at = excluded.fetched_at
   `);
 
@@ -514,6 +516,41 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
   filteredCount = analyzedNoise.length;
   passedCount = analyzedPassed.length;
 
+  // Phase 1.5: rewrite every published title into a plain, ethical version.
+  // Stored rewrites are reused across ingestion cycles; new articles go
+  // through the LLM batch rewriter, with rule-based cleanup as fallback.
+  {
+    const knownRewrites = new Map();
+    try {
+      for (const r of db.prepare("SELECT url, calm_title FROM articles WHERE title_rewritten = 1").all()) {
+        knownRewrites.set(r.url, r.calm_title);
+      }
+    } catch { /* column may not exist on very old DBs */ }
+    const needRewrite = [];
+    for (const analyzed of analyzedPassed) {
+      const known = knownRewrites.get(analyzed.url);
+      if (known) {
+        analyzed.calmTitle = known;
+        analyzed.titleRewritten = 1;
+      } else {
+        analyzed.titleRewritten = 0;
+        needRewrite.push({ id: analyzed.id, title: analyzed.originalTitle, summary: analyzed.summary });
+      }
+    }
+    if (needRewrite.length > 0) {
+      try {
+        const rewrites = await rewriteTitlesBatch(needRewrite);
+        for (const analyzed of analyzedPassed) {
+          const rewritten = rewrites.get(analyzed.id);
+          if (rewritten) {
+            analyzed.calmTitle = rewritten;
+            analyzed.titleRewritten = 1;
+          }
+        }
+      } catch { /* rule-based calmTitle already set by the analyzer */ }
+    }
+  }
+
   // Phase 2: fill cover images from article og:image where RSS had none
   await fillMissingImages(db, analyzedPassed);
 
@@ -572,7 +609,8 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
             JSON.stringify(analyzed.weeklyBriefing),
             analyzed.readMinutes,
             analyzed.imageUrl || '',
-            analyzed.sourceSection || ''
+            analyzed.sourceSection || '',
+            analyzed.titleRewritten ? 1 : 0
           );
     }
     db.exec('COMMIT');
