@@ -854,10 +854,53 @@ function bindPromoResultEvents(r) {
   });
 }
 
+async function pruneSyncData() {
+  try {
+    const res = await api('/api/sync/prune', {
+      method: 'POST',
+      body: JSON.stringify({
+        journalistIds: syncData.journalists.map(j => j.id),
+        articleIds: syncData.bookmarks.map(b => b.id)
+      })
+    });
+    const validJ = new Set(res.validJournalists || []);
+    const validA = new Set(res.validArticles || []);
+    let changed = false;
+    syncData.journalists = syncData.journalists.filter(j => {
+      if (validJ.has(j.id)) return true;
+      syncData.removed.journalists[j.id] = Date.now();
+      changed = true;
+      return false;
+    });
+    syncData.bookmarks = syncData.bookmarks.filter(b => {
+      if (validA.has(b.id)) return true;
+      syncData.removed.bookmarks[b.id] = Date.now();
+      changed = true;
+      return false;
+    });
+    if (changed) scheduleSyncPush();
+    else applySyncToState();
+  } catch { /* non-critical */ }
+}
+
 async function refreshEventFollows() {
   try {
     const res = await api('/api/events/status', { method: 'POST', body: JSON.stringify({ follows: state.syncEvents }) });
     state.eventFollows = res.follows || [];
+    // Prune follows whose event no longer exists (only once ingestion has
+    // clearly completed, so a fresh deploy never wipes real follows).
+    if (state.metaStats.articlesCount > 200) {
+      const dead = state.eventFollows.filter(f => !f.clusterId);
+      if (dead.length) {
+        mutateSync(d => {
+          for (const f of dead) {
+            d.events = d.events.filter(e => e.key !== f.key);
+            d.removed.events[f.key] = Date.now();
+          }
+        });
+        state.eventFollows = state.eventFollows.filter(f => f.clusterId);
+      }
+    }
     state.followedClusterIds = new Set(state.syncEvents.map(f => f.clusterId).filter(Boolean));
     state.unseenTotal = res.totalUnseen || 0;
     const badge = document.getElementById('eventBellBadge');
@@ -2448,6 +2491,7 @@ async function init() {
         refreshEventFollows();
         renderCurrentView();
       }
+      pruneSyncData();
       refreshPushFollows();
     });
   }
