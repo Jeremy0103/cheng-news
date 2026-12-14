@@ -368,7 +368,7 @@ test('Batch2 APIs: servicebar, morning digest, event follows, push subscribe', a
   const now = new Date().toISOString();
   db.prepare(`INSERT INTO event_clusters (id, canonical_title, category, outlet_count, spectrum_count, updated_at) VALUES ('clu_t1', '台中捷運藍線動工', 'env', 3, 2, ?)`).run(now);
   const ins = db.prepare(`INSERT INTO articles (id, source_id, outlet, spectrum, spectrum_label, category, original_title, calm_title, summary, url, journalist_id, journalist_name, is_anonymous, published_at, fetched_at, cluster_id, is_weekly_feature) VALUES (?, 'cna-local', '中央社', 'public', '公共通訊社', 'env', ?, ?, ?, ?, '', '測試記者', 0, ?, ?, 'clu_t1', 0)`);
-  ins.run('art_t1', '台中捷運藍線動工', '台中捷運藍線動工', '台中捷運藍線今日動工，交通局發布施工管制公告。', 'https://example.com/1', now, now);
+  ins.run('art_t1', '台中捷運藍線動工 交通局發布公告', '台中捷運藍線動工 交通局發布公告', '台中捷運藍線今日動工，交通局發布施工管制公告。', 'https://example.com/1', now, now);
   ins.run('art_t2', '國1竹北段追撞塞車', '國1竹北段追撞塞車', '國道一號竹北段追撞事故造成回堵，警方進行交通管制。', 'https://example.com/2', now, now);
 
   const app = createApp(db);
