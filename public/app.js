@@ -1199,7 +1199,7 @@ async function renderHomeOrCategory(catId) {
     const hero = items.find(a => a.clusterOutletCount >= 2 && !a.isAnonymous) || items[0];
     const rest = items.filter(a => a.id !== hero.id);
     const hardItems = rest.filter(a => ['politics', 'finance', 'world', 'tech', 'env', 'education'].includes(a.category));
-    const softItems = rest.filter(a => ['sports', 'culture', 'local'].includes(a.category));
+    const softItems = rest.filter(a => ['sports', 'culture', 'local', 'consumer'].includes(a.category));
     const weeklyPreview = (weeklyData.items || []).slice(0, 3);
     const topJournalists = journalistsData.items || [];
     const hFollowed = hero.journalistId && state.followedJournalists.has(hero.journalistId);
