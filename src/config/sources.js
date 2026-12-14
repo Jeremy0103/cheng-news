@@ -303,25 +303,27 @@ export const NEWS_SOURCES = [
     credibilityPrior: 72
   },
   {
-    id: 'ftv-gnews',
+    // 民視官網有 Cloudflare 防護、Google News 對雲端主機 IP 無回應，改用 Bing 新聞彙整（MSN 轉載）
+    id: 'ftv-bing',
     outlet: '民視新聞網',
     spectrum: 'green_leaning',
     spectrumLabel: '偏綠主流媒體（民視）',
     defaultCategory: 'politics',
-    url: 'https://news.google.com/rss/search?q=site:ftvnews.com.tw+when:2d&hl=zh-TW&gl=TW&ceid=TW:zh-Hant',
+    url: 'https://www.bing.com/news/search?q=%E6%B0%91%E8%A6%96%E6%96%B0%E8%81%9E%E7%B6%B2&format=rss',
     isFeatureSource: false,
-    credibilityPrior: 74,
-    googleNews: true
+    credibilityPrior: 72,
+    bingFilter: '民視'
   },
   {
-    id: 'chinatimes-gnews',
+    // 中時官網同樣有 Cloudflare 防護，改用 Bing 新聞彙整（連結為中時原文）
+    id: 'chinatimes-bing',
     outlet: '中時新聞網',
     spectrum: 'blue_leaning',
     spectrumLabel: '偏藍主流媒體（中時）',
     defaultCategory: 'politics',
-    url: 'https://news.google.com/rss/search?q=site:chinatimes.com+when:2d&hl=zh-TW&gl=TW&ceid=TW:zh-Hant',
+    url: 'https://www.bing.com/news/search?q=chinatimes.com&format=rss',
     isFeatureSource: false,
     credibilityPrior: 74,
-    googleNews: true
+    bingFilterHost: 'www.chinatimes.com'
   }
 ];
