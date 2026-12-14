@@ -890,7 +890,7 @@ async function refreshEventFollows() {
     // Prune follows whose event no longer exists (only once ingestion has
     // clearly completed, so a fresh deploy never wipes real follows).
     if (state.metaStats.articlesCount > 200) {
-      const dead = state.eventFollows.filter(f => !f.clusterId);
+      const dead = state.eventFollows.filter(f => !f.matched);
       if (dead.length) {
         mutateSync(d => {
           for (const f of dead) {
@@ -898,7 +898,7 @@ async function refreshEventFollows() {
             d.removed.events[f.key] = Date.now();
           }
         });
-        state.eventFollows = state.eventFollows.filter(f => f.clusterId);
+        state.eventFollows = state.eventFollows.filter(f => f.matched);
       }
     }
     state.followedClusterIds = new Set(state.syncEvents.map(f => f.clusterId).filter(Boolean));
