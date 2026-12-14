@@ -195,6 +195,236 @@ export function createApp(customDb = null) {
   });
 
   // Main News Feed (weighted by public value, quality, journalist boost, and recency)
+  // ---- 民生服務條：天氣（Open-Meteo）＋警報／交通／公共公告彙整 ----
+  const WEATHER_CITIES = [
+    { city: '台北', lat: 25.033, lon: 121.565 },
+    { city: '台中', lat: 24.137, lon: 120.686 },
+    { city: '高雄', lat: 22.627, lon: 120.301 }
+  ];
+  const WMO_TEXT = { 0: '晴', 1: '晴時多雲', 2: '多雲', 3: '陰', 45: '霧', 48: '霧', 51: '毛毛雨', 53: '毛毛雨', 55: '毛毛雨', 61: '小雨', 63: '雨', 65: '大雨', 66: '凍雨', 67: '凍雨', 71: '雪', 73: '雪', 75: '雪', 80: '陣雨', 81: '陣雨', 82: '強陣雨', 95: '雷雨', 96: '雷雨', 99: '雷雨' };
+  let weatherCache = { at: 0, data: [] };
+  async function fetchWeather() {
+    if (Date.now() - weatherCache.at < 30 * 60 * 1000 && weatherCache.data.length) return weatherCache.data;
+    const out = [];
+    for (const c of WEATHER_CITIES) {
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=1`;
+        const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        if (!r.ok) continue;
+        const j = await r.json();
+        out.push({
+          city: c.city,
+          temp: Math.round(j.current?.temperature_2m ?? 0),
+          text: WMO_TEXT[j.current?.weather_code] || '—',
+          hi: Math.round(j.daily?.temperature_2m_max?.[0] ?? 0),
+          lo: Math.round(j.daily?.temperature_2m_min?.[0] ?? 0),
+          precipProb: j.daily?.precipitation_probability_max?.[0] ?? null
+        });
+      } catch { /* keep partial */ }
+    }
+    if (out.length) weatherCache = { at: Date.now(), data: out };
+    return out;
+  }
+
+  const SERVICE_GROUPS = [
+    { key: 'weather', label: '天氣警報', re: /警報|特報|颱風|豪雨|寒流|低溫特報|高溫|地震|停班|停課|強風|大雨/ },
+    { key: 'traffic', label: '交通', re: /塞車|回堵|封路|封閉|停駛|誤點|延誤|管制|追撞|車禍|事故|壅塞|改道|停航|取消航班/ },
+    { key: 'notice', label: '公共公告', re: /停水|停電|公告|施工|停駛公告|服務調整|營運調整|暫停|維護|檢修/ }
+  ];
+
+  app.get('/api/servicebar', async (_req, res) => {
+    const weather = await fetchWeather();
+    const rows = db.prepare(`SELECT id, calm_title, summary, outlet, published_at FROM articles WHERE published_at >= datetime('now', '-36 hours') ORDER BY published_at DESC LIMIT 300`).all();
+    const groups = {};
+    for (const g of SERVICE_GROUPS) {
+      groups[g.key] = rows
+        .filter(r => g.re.test(`${r.calm_title} ${r.summary}`))
+        .slice(0, 4)
+        .map(r => ({ id: r.id, title: r.calm_title, outlet: r.outlet, publishedAt: r.published_at }));
+    }
+    res.json({ weather, groups, updatedAt: new Date().toISOString() });
+  });
+
+  // ---- 每日「早安澄訊」摘要 ----
+  function taipeiNow() {
+    return new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
+  }
+  app.get('/api/morning', async (_req, res) => {
+    const now = taipeiNow();
+    const hour = now.getHours();
+    const greeting = hour < 11 ? '早安' : hour < 17 ? '午安' : '晚安';
+    const dateLabel = `${now.getMonth() + 1} 月 ${now.getDate()} 日`;
+    const weather = await fetchWeather();
+    const topRows = db.prepare(`SELECT a.*, c.outlet_count AS cluster_outlet_count FROM articles a LEFT JOIN event_clusters c ON c.id = a.cluster_id WHERE a.published_at >= datetime('now', '-24 hours') ORDER BY a.overall_quality_score DESC, a.published_at DESC LIMIT 60`).all();
+    const seenClusters = new Set();
+    const top = [];
+    for (const r of topRows) {
+      const key = r.cluster_id || r.id;
+      if (seenClusters.has(key)) continue;
+      seenClusters.add(key);
+      top.push({ id: r.id, title: r.calm_title, outlet: r.outlet, category: r.category, imageUrl: r.image_url || '', why: whyItMatters(r), clusterOutletCount: r.cluster_outlet_count || 1 });
+      if (top.length >= 5) break;
+    }
+    const yesterday = db.prepare(`SELECT c.canonical_title, c.outlet_count, c.spectrum_count, (SELECT a.id FROM articles a WHERE a.cluster_id = c.id ORDER BY a.overall_quality_score DESC LIMIT 1) AS rep_id FROM event_clusters c WHERE c.outlet_count >= 3 AND EXISTS (SELECT 1 FROM articles a2 WHERE a2.cluster_id = c.id AND a2.published_at BETWEEN datetime('now', '-48 hours') AND datetime('now', '-10 hours')) ORDER BY c.outlet_count DESC, c.spectrum_count DESC LIMIT 3`).all()
+      .map(r => ({ id: r.rep_id, title: r.canonical_title, outletCount: r.outlet_count, spectrumCount: r.spectrum_count }));
+    const weatherLine = weather.map(w => `${w.city} ${w.text} ${w.lo}–${w.hi}°C`).join('・');
+    const shareText = `【${greeting}澄訊】${dateLabel}\n天氣：${weatherLine}\n今日必讀：\n${top.map((t, i) => `${i + 1}. ${t.title}（${t.outlet}）`).join('\n')}\n— 澄訊 CHENG NEWS 冷靜看新聞 https://cheng-news.onrender.com`;
+    res.json({ greeting, dateLabel, weather, weatherLine, top, yesterday, shareText });
+  });
+
+  // ---- 事件追蹤 ----
+  function titleBigrams(t = '') {
+    const s = String(t).replace(/[\s\p{P}]/gu, '');
+    const grams = new Set();
+    for (let i = 0; i + 2 <= s.length; i++) grams.add(s.slice(i, i + 2));
+    return grams;
+  }
+  function matchClusterForFollow(follow) {
+    if (follow.cluster_id) {
+      const byId = db.prepare('SELECT * FROM event_clusters WHERE id = ?').get(follow.cluster_id);
+      if (byId) return byId;
+    }
+    const target = titleBigrams(follow.canonical_title);
+    let best = null;
+    let bestScore = 0;
+    for (const c of db.prepare('SELECT * FROM event_clusters').all()) {
+      const grams = titleBigrams(c.canonical_title);
+      let shared = 0;
+      for (const g of grams) if (target.has(g)) shared++;
+      const score = shared / Math.max(1, Math.min(target.size, grams.size));
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    return bestScore >= 0.35 ? best : null;
+  }
+  function followView(follow) {
+    const cluster = matchClusterForFollow(follow);
+    const known = new Set(safeJson(follow.known_article_ids, []));
+    let members = [];
+    if (cluster) {
+      members = db.prepare('SELECT id, calm_title, outlet, spectrum_label, published_at, image_url FROM articles WHERE cluster_id = ? ORDER BY published_at DESC').all(cluster.id);
+    }
+    const newArticles = members.filter(m => !known.has(m.id)).map(m => ({ id: m.id, title: m.calm_title, outlet: m.outlet, spectrumLabel: m.spectrum_label, publishedAt: m.published_at, imageUrl: m.image_url || '' }));
+    return {
+      id: follow.id,
+      clusterId: cluster ? cluster.id : follow.cluster_id,
+      title: cluster ? cluster.canonical_title : follow.canonical_title,
+      category: follow.category,
+      outletCount: cluster ? cluster.outlet_count : 1,
+      spectrumCount: cluster ? cluster.spectrum_count : 1,
+      memberCount: members.length,
+      newArticles,
+      unseenCount: newArticles.length,
+      followedAt: follow.followed_at
+    };
+  }
+
+  app.get('/api/events/following', (_req, res) => {
+    const follows = db.prepare('SELECT * FROM event_follows ORDER BY followed_at DESC').all();
+    const views = follows.map(followView);
+    res.json({ follows: views, totalUnseen: views.reduce((s, v) => s + v.unseenCount, 0) });
+  });
+
+  app.post('/api/events/follow', (req, res) => {
+    const clusterId = String(req.body?.clusterId || '');
+    const cluster = clusterId ? db.prepare('SELECT * FROM event_clusters WHERE id = ?').get(clusterId) : null;
+    if (!cluster) return res.status(404).json({ error: '找不到這個事件' });
+    const existing = db.prepare('SELECT * FROM event_follows WHERE cluster_id = ?').get(clusterId);
+    if (existing) return res.json({ follow: followView(existing) });
+    const memberIds = db.prepare('SELECT id FROM articles WHERE cluster_id = ?').all(clusterId).map(r => r.id);
+    const id = `fol_${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date().toISOString();
+    db.prepare('INSERT INTO event_follows (id, cluster_id, canonical_title, category, known_article_ids, followed_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, clusterId, cluster.canonical_title, cluster.category, JSON.stringify(memberIds), now, now);
+    const follow = db.prepare('SELECT * FROM event_follows WHERE id = ?').get(id);
+    res.json({ follow: followView(follow) });
+  });
+
+  app.post('/api/events/following/:id/seen', (req, res) => {
+    const follow = db.prepare('SELECT * FROM event_follows WHERE id = ?').get(req.params.id);
+    if (!follow) return res.status(404).json({ error: '找不到追蹤' });
+    const cluster = matchClusterForFollow(follow);
+    const memberIds = cluster ? db.prepare('SELECT id FROM articles WHERE cluster_id = ?').all(cluster.id).map(r => r.id) : safeJson(follow.known_article_ids, []);
+    db.prepare('UPDATE event_follows SET known_article_ids = ?, cluster_id = ?, last_seen_at = ? WHERE id = ?').run(JSON.stringify(memberIds), cluster ? cluster.id : follow.cluster_id, new Date().toISOString(), follow.id);
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/events/following/:id', (req, res) => {
+    db.prepare('DELETE FROM event_follows WHERE id = ?').run(req.params.id);
+    res.json({ ok: true });
+  });
+
+  // ---- Web Push ----
+  const VAPID_PUBLIC = process.env.VAPID_PUBLIC_KEY || '';
+  const VAPID_PRIVATE = process.env.VAPID_PRIVATE_KEY || '';
+  let webpush = null;
+  let webpushTried = false;
+  async function loadWebpush() {
+    if (webpushTried) return webpush;
+    webpushTried = true;
+    if (!VAPID_PUBLIC || !VAPID_PRIVATE) return null;
+    try {
+      const mod = await import('web-push');
+      webpush = mod.default || mod;
+      webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:cheng-news@example.com', VAPID_PUBLIC, VAPID_PRIVATE);
+    } catch { webpush = null; }
+    return webpush;
+  }
+  const pushConfigured = Boolean(VAPID_PUBLIC && VAPID_PRIVATE);
+  async function sendPushToAll(payload) {
+    if (!(await loadWebpush())) return 0;
+    const subs = db.prepare('SELECT endpoint, subscription_json FROM push_subscriptions').all();
+    let sent = 0;
+    for (const s of subs) {
+      try {
+        await webpush.sendNotification(safeJson(s.subscription_json, null), JSON.stringify(payload));
+        sent++;
+      } catch (err) {
+        if (err.statusCode === 404 || err.statusCode === 410) db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(s.endpoint);
+      }
+    }
+    return sent;
+  }
+  async function notifyEventUpdates() {
+    if (!(await loadWebpush())) return;
+    // Followed events with new articles
+    for (const f of db.prepare('SELECT * FROM event_follows').all()) {
+      const view = followView(f);
+      if (view.newArticles.length > 0) {
+        const key = `follow:${f.id}:${view.newArticles.map(a => a.id).sort().join(',')}`;
+        const done = db.prepare('SELECT 1 FROM pushed_events WHERE cluster_key = ?').get(key);
+        if (!done) {
+          await sendPushToAll({ title: '追蹤事件有新進展', body: `${view.title}（新增 ${view.newArticles.length} 篇報導）`, url: `/#/article/${view.newArticles[0].id}` });
+          db.prepare('INSERT OR IGNORE INTO pushed_events (cluster_key, pushed_at) VALUES (?, ?)').run(key, new Date().toISOString());
+        }
+      }
+    }
+    // Major public events: >=4 outlets across >=3 spectrums
+    const majors = db.prepare(`SELECT c.* FROM event_clusters c WHERE c.outlet_count >= 4 AND c.spectrum_count >= 3 AND EXISTS (SELECT 1 FROM articles a WHERE a.cluster_id = c.id AND a.published_at >= datetime('now', '-6 hours'))`).all();
+    for (const c of majors) {
+      const done = db.prepare('SELECT 1 FROM pushed_events WHERE cluster_key = ?').get(`major:${c.id}`);
+      if (done) continue;
+      const rep = db.prepare('SELECT id FROM articles WHERE cluster_id = ? ORDER BY overall_quality_score DESC LIMIT 1').get(c.id);
+      await sendPushToAll({ title: '重大公共事件', body: `${c.canonical_title}（${c.outlet_count} 家媒體、${c.spectrum_count} 種立場對照）`, url: rep ? `/#/article/${rep.id}` : '/' });
+      db.prepare('INSERT OR IGNORE INTO pushed_events (cluster_key, pushed_at) VALUES (?, ?)').run(`major:${c.id}`, new Date().toISOString());
+    }
+  }
+
+  app.get('/api/push/vapid-public', async (_req, res) => {
+    res.json({ enabled: Boolean(await loadWebpush()), configured: pushConfigured, publicKey: VAPID_PUBLIC });
+  });
+  app.post('/api/push/subscribe', (req, res) => {
+    const sub = req.body?.subscription;
+    if (!sub?.endpoint) return res.status(400).json({ error: '缺少訂閱資訊' });
+    db.prepare('INSERT OR REPLACE INTO push_subscriptions (endpoint, subscription_json, created_at) VALUES (?, ?, ?)').run(sub.endpoint, JSON.stringify(sub), new Date().toISOString());
+    res.json({ ok: true, pushEnabled: pushConfigured });
+  });
+  app.post('/api/push/unsubscribe', (req, res) => {
+    const endpoint = String(req.body?.endpoint || '');
+    if (endpoint) db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+    res.json({ ok: true });
+  });
+
+  app.locals.notifyEventUpdates = notifyEventUpdates;
+
   app.get('/api/feed', (req, res) => {
     const {
       category = 'home',
@@ -589,6 +819,7 @@ export function createApp(customDb = null) {
     isIngesting = true;
     try {
       const stats = await runFullIngestion(db);
+      notifyEventUpdates().catch(() => {});
       res.json({ ok: true, stats });
     } catch (err) {
       res.status(500).json({ error: err.message || '同步失敗' });
@@ -698,6 +929,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
     setInterval(async () => {
       try {
         await runFullIngestion(db);
+        await app.locals.notifyEventUpdates?.().catch(() => {});
       } catch (e) {
         console.error('[澄訊 CHENG NEWS] 排程同步失敗：', e.message);
       }
