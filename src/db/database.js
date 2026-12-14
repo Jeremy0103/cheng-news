@@ -57,7 +57,8 @@ export function initSchema(db) {
       weekly_ai_score INTEGER NOT NULL DEFAULT 0,
       weekly_briefing TEXT NOT NULL DEFAULT '{}',
       read_minutes INTEGER NOT NULL DEFAULT 3,
-      cluster_id TEXT
+      cluster_id TEXT,
+      image_url TEXT NOT NULL DEFAULT ''
     );
 
     CREATE INDEX IF NOT EXISTS idx_articles_category ON articles(category);
@@ -157,6 +158,12 @@ export function initSchema(db) {
       call_count INTEGER NOT NULL DEFAULT 0
     );
   `);
+
+  // Migration for existing databases: article cover image URL
+  const articleColumns = db.prepare("PRAGMA table_info(articles)").all().map(c => c.name);
+  if (!articleColumns.includes('image_url')) {
+    db.exec("ALTER TABLE articles ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
+  }
 
   // Seed initial public editorial transparency logs if empty
   const existingLogs = db.prepare('SELECT COUNT(*) as c FROM correction_logs').get();
