@@ -58,7 +58,8 @@ export function initSchema(db) {
       weekly_briefing TEXT NOT NULL DEFAULT '{}',
       read_minutes INTEGER NOT NULL DEFAULT 3,
       cluster_id TEXT,
-      image_url TEXT NOT NULL DEFAULT ''
+      image_url TEXT NOT NULL DEFAULT '',
+      source_section TEXT NOT NULL DEFAULT ''
     );
 
     CREATE INDEX IF NOT EXISTS idx_articles_category ON articles(category);
@@ -184,6 +185,9 @@ export function initSchema(db) {
   const articleColumns = db.prepare("PRAGMA table_info(articles)").all().map(c => c.name);
   if (!articleColumns.includes('image_url')) {
     db.exec("ALTER TABLE articles ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
+  }
+  if (!articleColumns.includes('source_section')) {
+    db.exec("ALTER TABLE articles ADD COLUMN source_section TEXT NOT NULL DEFAULT ''");
   }
   // Migration: push subscriptions carry the device's event-follow snapshot
   const pushColumns = db.prepare("PRAGMA table_info(push_subscriptions)").all().map(c => c.name);
