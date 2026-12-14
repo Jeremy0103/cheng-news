@@ -527,7 +527,7 @@ function renderArticleCard(a) {
 
         ${state.showClickbait ? `
           <div class="clickbait-box">
-            <div class="clickbait-label">${hasClickbait ? '偵測到聳動／釣魚原標題：' : '原媒體標題（已屬平實）：'}</div>
+            <div class="clickbait-label">${hasClickbait ? '原媒體標題（偵測到聳動／釣魚手法）：' : '原媒體標題：'}</div>
             <p class="${hasClickbait ? 'clickbait-orig' : 'time-label'}" style="margin:0;font-size:12px;">${escapeHtml(a.originalTitle)}</p>
             ${hasClickbait ? `<div class="tag-row">${a.clickbaitTags.map(t => `<span class="badge badge-error">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
           </div>
