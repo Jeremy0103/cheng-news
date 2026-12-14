@@ -179,10 +179,28 @@ export function parseFeedXml(xmlText = '', source = {}) {
   for (const block of blocks) {
     const isAtom = /^<entry/i.test(block);
     const rawTitle = stripHtml(extractTag(block, 'title'));
-    const link = isAtom ? extractAtomLink(block) : decodeHtmlEntities(extractTag(block, 'link').trim());
+    let link = isAtom ? extractAtomLink(block) : decodeHtmlEntities(extractTag(block, 'link').trim());
 
     if (!rawTitle || !link || !/^https?:\/\//i.test(link)) {
       continue;
+    }
+
+    // Bing News RSS: decode the apiclick redirect to the real article URL and
+    // keep only items from the intended outlet.
+    if (link.includes('bing.com/news/apiclick')) {
+      try {
+        const real = new URL(link).searchParams.get('url');
+        if (real) link = real;
+      } catch { /* keep original link */ }
+    }
+    if (source.bingFilter) {
+      const bingSource = stripHtml(extractTag(block, 'News:Source'));
+      if (!bingSource.includes(source.bingFilter)) continue;
+    }
+    if (source.bingFilterHost) {
+      try {
+        if (new URL(link).hostname !== source.bingFilterHost) continue;
+      } catch { continue; }
     }
 
     const rawDesc = isAtom
@@ -260,20 +278,41 @@ export function parseNewsSitemap(xmlText = '') {
 export async function fetchFeed(source, timeoutMs = 8000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(source.url, {
-      signal: ctrl.signal,
-      headers: {
+  // Bing News returns an empty channel for zh-TW market requests; omit the
+  // language header for Bing so its default market serves the results.
+  const isBing = source.url.includes('bing.com');
+  const headers = isBing
+    ? {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept': '*/*'
+      }
+    : {
         'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
         'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8'
-      }
+      };
+  try {
+    const res = await fetch(source.url, {
+      signal: ctrl.signal,
+      headers
     });
     if (!res.ok) {
       return { source, items: [], error: `HTTP ${res.status}` };
     }
     const xml = await res.text();
     const items = parseFeedXml(xml, source);
+    if (items.length === 0 && (source.bingFilter || source.bingFilterHost)) {
+      // Bing sometimes returns an empty channel under rapid requests; retry once.
+      await new Promise(r => setTimeout(r, 1500));
+      const retry = await fetch(source.url, {
+        headers,
+        signal: AbortSignal.timeout(8000)
+      });
+      if (retry.ok) {
+        const retryItems = parseFeedXml(await retry.text(), source);
+        if (retryItems.length) return { source, items: retryItems, error: null };
+      }
+    }
     return { source, items, error: null };
   } catch (err) {
     return { source, items: [], error: err.message || 'fetch failed' };
