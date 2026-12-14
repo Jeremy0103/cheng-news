@@ -150,6 +150,9 @@ test('Category classifier regression: 2026-12-14 misplacement audit cases', () =
   for (const [title, expected] of cases2) {
     assert.equal(classifyCategory(title, '', [], 'env', ''), expected, title);
   }
+  assert.equal(classifyCategory('PCB族群遇亂流 雙雄墜落綠海！「這檔」逆勢上漲獨撐大局', '', [], 'env', ''), 'finance');
+  assert.equal(classifyCategory('53歲科技業科長疑被裁員 墜22樓身亡', '', [], 'env', ''), 'society');
+  assert.equal(evaluateNoiseFilter('子瑜光顧台南早午餐店！店家曬合照公開菜單 她的伴手禮也曝光', '').isNoise, true);
   assert.equal(evaluateNoiseFilter('神秘人砸120萬買下Dior外套回贈！網瘋猜老公出手 賈永婕回應了', '').isNoise, true);
   assert.equal(evaluateNoiseFilter('2027轉型年來了！命理師示警「3種人」恐被市場淘汰', '').isNoise, true);
   // Idol dating gossip and promos are noise, not world/culture news
