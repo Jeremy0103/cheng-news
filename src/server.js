@@ -210,17 +210,19 @@ export function createApp(customDb = null) {
       let got = null;
       for (let attempt = 0; attempt < 2 && !got; attempt++) {
         try {
-          const url = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=1`;
+          const url = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,weather_code&hourly=precipitation_probability&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FTaipei&forecast_days=1`;
           const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
           if (!r.ok) continue;
           const j = await r.json();
+          const hourIdx = Math.min(23, new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' })).getHours());
+          const nextHours = (j.hourly?.precipitation_probability || []).slice(hourIdx, hourIdx + 6).filter(v => v != null);
           got = {
             city: c.city,
             temp: Math.round(j.current?.temperature_2m ?? 0),
             text: WMO_TEXT[j.current?.weather_code] || '—',
             hi: Math.round(j.daily?.temperature_2m_max?.[0] ?? 0),
             lo: Math.round(j.daily?.temperature_2m_min?.[0] ?? 0),
-            precipProb: j.daily?.precipitation_probability_max?.[0] ?? null
+            precipProb: nextHours.length ? Math.max(...nextHours) : null
           };
         } catch { /* retry */ }
       }
@@ -253,20 +255,24 @@ export function createApp(customDb = null) {
   }
 
   const SERVICE_GROUPS = [
-    { key: 'weather', label: '天氣警報', re: /警報|特報|颱風|豪雨|寒流|低溫特報|高溫|地震|停班|停課|強風|大雨/ },
-    { key: 'traffic', label: '交通', re: /塞車|回堵|封路|封閉|停駛|誤點|延誤|管制|追撞|車禍|事故|壅塞|改道|停航|取消航班/ },
-    { key: 'notice', label: '公共公告', re: /停水|停電|公告|施工|停駛公告|服務調整|營運調整|暫停|維護|檢修/ }
+    { key: 'weather', label: '天氣警報', titleOnly: false, re: /警報|特報|颱風|豪雨|寒流|低溫特報|高溫特報|地震|停班|停課|強風特報|大雨特報/ },
+    { key: 'traffic', label: '交通', titleOnly: true, re: /塞車|回堵|封路|封閉.*(道|路|橋)|停駛|誤點|延誤|交通管制|車道管制|追撞|壅塞|改道|停航|取消航班|國道.*(施工|封閉|事故)|施工.*(封閉|改道|管制)/ },
+    { key: 'notice', label: '公共公告', titleOnly: true, re: /停水|停電|公告|服務調整|營運調整|暫停服務|維護作業|檢修|停班|停課|施工公告/ }
   ];
 
   app.get('/api/servicebar', async (_req, res) => {
     const weather = await fetchWeather();
     const rows = db.prepare(`SELECT id, calm_title, summary, outlet, published_at FROM articles WHERE published_at >= datetime('now', '-36 hours') ORDER BY published_at DESC LIMIT 300`).all();
     const groups = {};
+    const used = new Set();
     for (const g of SERVICE_GROUPS) {
       groups[g.key] = rows
-        .filter(r => g.re.test(`${r.calm_title} ${r.summary}`))
+        .filter(r => !used.has(r.id) && g.re.test(g.titleOnly ? r.calm_title : `${r.calm_title} ${r.summary}`))
         .slice(0, 4)
-        .map(r => ({ id: r.id, title: r.calm_title, outlet: r.outlet, publishedAt: r.published_at }));
+        .map(r => {
+          used.add(r.id);
+          return { id: r.id, title: r.calm_title, outlet: r.outlet, publishedAt: r.published_at };
+        });
     }
     res.json({ weather, groups, updatedAt: new Date().toISOString() });
   });
@@ -284,10 +290,20 @@ export function createApp(customDb = null) {
     const topRows = db.prepare(`SELECT a.*, c.outlet_count AS cluster_outlet_count FROM articles a LEFT JOIN event_clusters c ON c.id = a.cluster_id WHERE a.published_at >= datetime('now', '-24 hours') ORDER BY a.overall_quality_score DESC, a.published_at DESC LIMIT 60`).all();
     const seenClusters = new Set();
     const top = [];
+    const topGrams = [];
     for (const r of topRows) {
       const key = r.cluster_id || r.id;
       if (seenClusters.has(key)) continue;
+      // Also dedupe near-identical stories that clustering split apart
+      const grams = titleBigrams(r.calm_title);
+      const dup = topGrams.some(prev => {
+        let shared = 0;
+        for (const g of grams) if (prev.has(g)) shared++;
+        return shared / Math.max(1, Math.min(prev.size, grams.size)) >= 0.4;
+      });
+      if (dup) continue;
       seenClusters.add(key);
+      topGrams.push(grams);
       top.push({ id: r.id, title: r.calm_title, outlet: r.outlet, category: r.category, imageUrl: r.image_url || '', why: whyItMatters(r), clusterOutletCount: r.cluster_outlet_count || 1 });
       if (top.length >= 5) break;
     }
