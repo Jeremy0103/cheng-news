@@ -1,5 +1,6 @@
 import express from 'express';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +34,7 @@ function escapeHtmlAttr(str = '') {
 function whyItMatters(row) {
   const text = `${row.calm_title} ${row.summary}`;
   if (row.category === 'env') {
+    if (/人本交通|行人|零死亡|行穿線|庇護島|通學|道路安全|交通安全/.test(text)) return '關係行人安全與交通零死亡願景的落實進度';
     if (/颱風|豪雨|氣象|寒流|低溫|高溫|地震|停班|停課/.test(text)) return '影響近日天氣、交通與停班停課安排';
     if (/交通|捷運|高鐵|台鐵|公車|道路|橋/.test(text)) return '牽動日常通勤與交通建設進度';
     return '關係環境、民生與公共安全';
@@ -42,18 +44,26 @@ function whyItMatters(row) {
     return '牽動產業、就業與消費成本';
   }
   if (row.category === 'politics') return '涉及法規、預算與公共權益，影響日常生活';
-  if (row.category === 'education') return '與學生、家長與校園政策直接有關';
+  if (row.category === 'education') {
+    if (/雙語|EMI|英語授課|英文教育/.test(text)) return '牽動臺灣雙語政策的落實與校園現場負擔';
+    return '與學生、家長與校園政策直接有關';
+  }
   if (row.category === 'sports') return '台灣選手與重要賽事的最新進展';
-  if (row.category === 'culture') return '藝文活動與流行文化的最新動向';
-  if (row.category === 'local') return '地方人物、社區與公共事務的現場紀實';
-  if (row.category === 'society') return '涉及公共安全與權益保障的事件進展';
+  if (row.category === 'culture') {
+    if (/基督教|教會|宣教|福音|牧師|信仰|宗教/.test(text)) return '台灣與全球信仰趨勢與教會公共參與的最新動向';
+    return '藝文活動與流行文化的最新動向';
+  }
+  if (row.category === 'society') {
+    if (/社區營造|地方創生|職人|志工|青年返鄉|圖書館|老街/.test(text)) return '地方人物、社區與公共事務的現場紀實';
+    return '涉及公共安全與權益保障的事件進展';
+  }
   if (row.category === 'world') return '牽動區域局勢與台灣的對外關係';
   if (row.category === 'tech') return '科技產業與生活應用的最新變化';
   if (row.category === 'consumer') return '牽動購車、購屋與日常消費的價格與選擇';
   return '值得花三分鐘了解的公共議題';
 }
 
-function serializeArticle(row, journalistMap = new Map(), clusterCountMap = new Map()) {
+function serializeArticle(row, journalistMap = new Map(), clusterCountMap = new Map(), lite = false) {
   const j = row.journalist_id ? journalistMap.get(row.journalist_id) : null;
   const clusterCount = row.cluster_id ? (clusterCountMap.get(row.cluster_id) || 1) : 1;
   return {
@@ -86,14 +96,20 @@ function serializeArticle(row, journalistMap = new Map(), clusterCountMap = new 
       depth: row.depth_score,
       overall: row.overall_quality_score
     },
-    sourceBreakdown: safeJson(row.source_breakdown, {}),
-    xraySegments: safeJson(row.xray_segments, []),
-    missingAngles: row.missing_angles,
+    // Detail-only fields are omitted from feed lists (lite) to keep the
+    // first paint fast; the article endpoint returns the full record.
+    ...(lite ? {
+      sourceBreakdown: safeJson(row.source_breakdown, {})
+    } : {
+      sourceBreakdown: safeJson(row.source_breakdown, {}),
+      xraySegments: safeJson(row.xray_segments, []),
+      missingAngles: row.missing_angles,
+      primarySources: safeJson(row.primary_sources, []),
+      weeklyBriefing: safeJson(row.weekly_briefing, {})
+    }),
     facts: safeJson(row.facts, []),
-    primarySources: safeJson(row.primary_sources, []),
     isWeeklyFeature: Boolean(row.is_weekly_feature),
     weeklyAiScore: row.weekly_ai_score,
-    weeklyBriefing: safeJson(row.weekly_briefing, {}),
     readMinutes: row.read_minutes,
     clusterId: row.cluster_id,
     clusterOutletCount: clusterCount
@@ -130,11 +146,62 @@ export function createApp(customDb = null) {
   const db = customDb || getDb();
   let isIngesting = false;
 
+  // Category merge migration (2026-12-15): 地方與人文 + 社會 -> 地方與社會 (society)
+  try {
+    db.prepare("UPDATE articles SET category = 'society' WHERE category = 'local'").run();
+    db.prepare("UPDATE journalists SET primary_beat = 'society' WHERE primary_beat = 'local'").run();
+  } catch { /* tables may not exist yet on first boot */ }
+
+  // Response caches: ingestion refreshes every 30 min, so short TTLs are safe
+  // and keep first paint fast while ingestion writes are in flight.
+  const responseCache = new Map();
+  const cachedJson = (key, ttlMs, res, build) => {
+    const hit = responseCache.get(key);
+    if (hit && Date.now() - hit.at < ttlMs) return res.json(hit.body);
+    const body = build();
+    responseCache.set(key, { body, at: Date.now() });
+    return res.json(body);
+  };
+  const clearResponseCache = () => responseCache.clear();
+
+  let mapsCache = { at: 0, jMap: new Map(), cMap: new Map() };
+  const getMaps = () => {
+    if (Date.now() - mapsCache.at < 60000) return mapsCache;
+    const journalists = db.prepare('SELECT * FROM journalists').all();
+    const clusters = db.prepare('SELECT id, outlet_count FROM event_clusters').all();
+    mapsCache = {
+      at: Date.now(),
+      jMap: new Map(journalists.map(j => [j.id, j])),
+      cMap: new Map(clusters.map(c => [c.id, c.outlet_count]))
+    };
+    return mapsCache;
+  };
+
   app.use(express.json({ limit: '1mb' }));
+  // gzip JSON/text responses (feed payloads shrink ~75%)
+  app.use((req, res, next) => {
+    if (!/gzip/.test(req.headers['accept-encoding'] || '')) return next();
+    const origJson = res.json.bind(res);
+    res.json = (body) => {
+      const text = JSON.stringify(body);
+      if (text.length < 1024) return origJson(body);
+      const buf = zlib.gzipSync(text);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Vary', 'Accept-Encoding');
+      return res.send(buf);
+    };
+    next();
+  });
   app.use(express.static(PUBLIC_DIR, {
     etag: true,
-    setHeaders: (res) => {
-      res.setHeader('Cache-Control', 'no-cache');
+    setHeaders: (res, filePath) => {
+      // Versioned assets (?v=...) are immutable; everything else revalidates.
+      if (/[?&]v=/.test(res.req?.originalUrl || '')) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
     }
   }));
 
@@ -554,10 +621,15 @@ export function createApp(customDb = null) {
       onlyFollowed = '0',
       q = '',
       sort = 'quality',
-      limit = '48'
+      limit = '48',
+      offset = '0'
     } = req.query;
 
     const maxLimit = Math.min(120, Math.max(1, Number(limit) || 48));
+    const maxOffset = Math.min(600, Math.max(0, Number(offset) || 0));
+    const cacheKey = `feed:${category}:${onlyTopJournalists}:${onlyFollowed}:${req.query.followedIds || ''}:${q}:${sort}:${maxLimit}:${maxOffset}`;
+    const hit = responseCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < 45000) return res.json(hit.body);
     const where = [];
     const params = [];
 
@@ -578,9 +650,14 @@ export function createApp(customDb = null) {
       }
     }
     if (q && String(q).trim()) {
-      const pattern = `%${String(q).trim()}%`;
-      where.push('(a.calm_title LIKE ? OR a.original_title LIKE ? OR a.summary LIKE ? OR a.outlet LIKE ? OR a.journalist_name LIKE ?)');
-      params.push(pattern, pattern, pattern, pattern, pattern);
+      // '|' separates alternative terms (interest-topic chips use this)
+      const terms = String(q).split('|').map(t => t.trim()).filter(Boolean).slice(0, 8);
+      const groups = terms.map(() => '(a.calm_title LIKE ? OR a.original_title LIKE ? OR a.summary LIKE ? OR a.outlet LIKE ? OR a.journalist_name LIKE ?)');
+      where.push(`(${groups.join(' OR ')})`);
+      for (const t of terms) {
+        const pattern = `%${t}%`;
+        params.push(pattern, pattern, pattern, pattern, pattern);
+      }
     }
 
     const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
@@ -605,16 +682,14 @@ export function createApp(customDb = null) {
       LEFT JOIN journalists j ON a.journalist_id = j.id
       ${whereClause}
       ${orderClause}
-      LIMIT ?
-    `).all(...params, maxLimit);
+      LIMIT ? OFFSET ?
+    `).all(...params, maxLimit, maxOffset);
 
-    const journalists = db.prepare('SELECT * FROM journalists').all();
-    const jMap = new Map(journalists.map(j => [j.id, j]));
-    const clusters = db.prepare('SELECT id, outlet_count FROM event_clusters').all();
-    const cMap = new Map(clusters.map(c => [c.id, c.outlet_count]));
-
-    const items = rows.map(r => serializeArticle(r, jMap, cMap));
-    res.json({ total: items.length, items });
+    const { jMap, cMap } = getMaps();
+    const items = rows.map(r => serializeArticle(r, jMap, cMap, true));
+    const body = { total: items.length, items };
+    responseCache.set(cacheKey, { body, at: Date.now() });
+    res.json(body);
   });
 
   // Single Article Detail + Cross-Spectrum Cluster Comparison
@@ -662,11 +737,7 @@ export function createApp(customDb = null) {
         return true;
       }).slice(0, 16);
     }
-    const journalists = db.prepare('SELECT * FROM journalists').all();
-    const jMap = new Map(journalists.map(j => [j.id, j]));
-    const clusters = db.prepare('SELECT id, outlet_count FROM event_clusters').all();
-    const cMap = new Map(clusters.map(c => [c.id, c.outlet_count]));
-
+    const { jMap, cMap } = getMaps();
     res.json({
       total: rows.length,
       items: rows.map(r => serializeArticle(r, jMap, cMap))
@@ -676,12 +747,16 @@ export function createApp(customDb = null) {
   // Quality Journalists Directory & Leaderboard
   app.get('/api/journalists', (req, res) => {
     const { beat = 'all', limit = '40' } = req.query;
+    const jHit = responseCache.get(`journalists:${beat}:${limit}`);
+    if (jHit && Date.now() - jHit.at < 120000) return res.json(jHit.body);
     const maxLimit = Math.min(100, Math.max(1, Number(limit) || 40));
     const rows = beat && beat !== 'all'
       ? db.prepare('SELECT * FROM journalists WHERE primary_beat = ? ORDER BY score DESC, articles_count DESC LIMIT ?').all(beat, maxLimit)
       : db.prepare('SELECT * FROM journalists ORDER BY score DESC, articles_count DESC LIMIT ?').all(maxLimit);
 
-    res.json({ total: rows.length, items: rows.map(serializeJournalist) });
+    const body = { total: rows.length, items: rows.map(serializeJournalist) };
+    responseCache.set(`journalists:${beat}:${limit}`, { body, at: Date.now() });
+    res.json(body);
   });
 
   // Single Journalist Profile + Their Articles
@@ -948,6 +1023,8 @@ export function createApp(customDb = null) {
     isIngesting = true;
     try {
       const stats = await runFullIngestion(db);
+      clearResponseCache();
+      mapsCache = { at: 0, jMap: new Map(), cMap: new Map() };
       notifyEventUpdates().catch(() => {});
       res.json({ ok: true, stats });
     } catch (err) {
