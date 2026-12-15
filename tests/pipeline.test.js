@@ -363,6 +363,24 @@ test('Plain-title rewriting: validation and rule fallback', () => {
   assert.ok(!/[？?]$/.test(q.calmTitle));
 });
 
+test('Live audit 2026-12-15: residual misplacements stay fixed', () => {
+  assert.equal(classifyCategory('剴剴案惡保母姐妹再涉虐2童：男嬰遭綁手腳、1歲童臀部潰爛 檢聲請傳喚醫師', '', [], 'env', ''), 'society');
+  assert.equal(classifyCategory('美越簽貿易協議：河內同意取消多數進口關稅，砸數十億美元加購農產品與波音客機', '', [], 'env', ''), 'finance');
+  assert.equal(classifyCategory('不只知名主播：某電視集團爆大裁員「數百人丟工作」 教授揭：有些單位直接團滅', '', [], 'env', ''), 'finance');
+  assert.equal(classifyCategory('UBA女一級預賽：文化大學李恩芯單場命中13記三分球，刷新賽史紀錄', '', [], 'env', ''), 'sports');
+  assert.equal(classifyCategory('蘋果衝刺服務營收 iCloud+訂閱在台納入影音與遊戲', '', [], 'env', ''), 'consumer');
+  assert.equal(classifyCategory('前主播林宸佑涉共諜案，法院更裁70萬元交保並增電子監控', '', [], 'env', ''), 'society');
+  assert.equal(classifyCategory('2028藍營誰出戰：許淑華點名「她」機率較高 應及早整合', '', [], 'env', ''), 'politics');
+  assert.equal(classifyCategory('台灣尚未制定難民法，內政部審查後未核准在台緬甸人庇護申請', '', [], 'env', ''), 'politics');
+  assert.equal(classifyCategory('國家運動科學中心大樓規劃完成，預計119年啟用', '', [], 'env', ''), 'sports');
+  assert.equal(classifyCategory('彰化縣首座住宿型長照大樓啟用，提供150床照護服務', '', [], 'env', ''), 'env');
+  assert.equal(classifyCategory('澳洲超市伍爾沃斯遭網路攻擊，導致部分生鮮供應中斷', '', [], 'env', ''), 'tech');
+  assert.equal(classifyCategory('蕭副總統：數位韌性是沒有終點的馬拉松 台灣用科技築防線', '', [], 'env', ''), 'politics');
+  assert.equal(classifyCategory('進口水果注意！越南榴槤、日本草莓農藥超標 中國桂花驗出蘇丹紅', '', [], 'env', ''), 'env');
+  const fb = desensationalizeTitle('股匯雙殺：台幣重貶1.24角 專家曝大逃殺3主因', '');
+  assert.ok(!/雙殺|大逃殺|專家曝/.test(fb.calmTitle));
+});
+
 test('Journalist extraction rejects non-person desk entities', () => {
   const book = extractJournalist('精選書摘', '某本書摘錄', '摘要內容', '關鍵評論網');
   assert.equal(book.isAnonymous, true);
