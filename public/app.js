@@ -46,6 +46,8 @@ const state = {
   sortMode: 'quality',
   searchQuery: '',
   searchLabel: '',
+  topicMode: false,
+  topicPrevFilters: null,
   journalistBeat: 'all',
   weeklyOnlySaved: false,
   metaStats: { articlesCount: 0, noiseCount: 0, journalistsCount: 0, clustersCount: 0 },
@@ -1166,7 +1168,7 @@ async function renderHomeOrCategory(catId) {
   if (state.searchQuery) {
     html += `
       <section class="card search-banner">
-        <span>搜尋「<strong>${escapeHtml(state.searchLabel || state.searchQuery)}</strong>」共 ${items.length} 則${state.onlyTopJournalists ? '（已套用具名記者篩選）' : ''}</span>
+        <span>${state.topicMode ? '關注議題' : '搜尋'}「<strong>${escapeHtml(state.searchLabel || state.searchQuery)}</strong>」共 ${items.length} 則${state.topicMode ? '（已暫時關閉具名記者篩選，清除後恢復）' : state.onlyTopJournalists ? '（已套用具名記者篩選）' : ''}</span>
         <button id="btnClearSearch" class="btn btn-sm">清除搜尋</button>
       </section>
     `;
@@ -1201,10 +1203,10 @@ async function renderHomeOrCategory(catId) {
     html += `
       <section class="interest-chips" aria-label="關注議題">
         <span class="interest-label">關注議題</span>
-        <button class="chip-btn" data-topic-q="人本交通|行人安全|行人地獄|行穿線|人行道|通學步道|庇護島">人本交通</button>
-        <button class="chip-btn" data-topic-q="零死亡|交通安全|道路安全|行人">交通零死亡願景</button>
-        <button class="chip-btn" data-topic-q="雙語|EMI|英語授課|英文教育">臺灣雙語政策</button>
-        <button class="chip-btn" data-topic-q="基督教|教會|宣教|福音|牧師">台灣與全球基督教趨勢</button>
+        <button class="chip-btn" data-topic-q="人本交通|行人安全|行人地獄|行穿線|人行道|通學步道|庇護島|行人優先|人行空間|路口改善">人本交通</button>
+        <button class="chip-btn" data-topic-q="零死亡|交通零死亡|Vision Zero|道路安全|交通安全|行人安全|交通死亡|路口改善|標線改善|酒駕防制">交通零死亡願景</button>
+        <button class="chip-btn" data-topic-q="雙語政策|雙語教育|雙語|EMI|英語授課|全英語|英語教育|沉浸式英語|雙語教學">臺灣雙語政策</button>
+        <button class="chip-btn" data-topic-q="基督教|基督徒|教會|宣教|福音|牧師|宣教師|傳道|信仰趨勢|基督教趨勢">台灣與全球基督教趨勢</button>
       </section>
     `;
   }
@@ -2476,6 +2478,18 @@ function bindFeedEvents() {
 
   unbound('[data-topic-q]').forEach(el => {
     el.addEventListener('click', () => {
+      // Topic chips are curated entry points: show every matching report,
+      // not only the named-journalist subset. The reader's filter choices
+      // are restored when the topic search is cleared.
+      if (!state.topicMode) {
+        state.topicPrevFilters = {
+          onlyTopJournalists: state.onlyTopJournalists,
+          onlyFollowed: state.onlyFollowed
+        };
+      }
+      state.topicMode = true;
+      state.onlyTopJournalists = false;
+      state.onlyFollowed = false;
       state.searchQuery = el.dataset.topicQ;
       state.searchLabel = el.textContent.trim();
       const input = document.getElementById('searchInput');
@@ -2586,6 +2600,12 @@ function bindFeedEvents() {
   document.getElementById('btnClearSearch')?.addEventListener('click', () => {
     state.searchQuery = '';
     state.searchLabel = '';
+    if (state.topicMode && state.topicPrevFilters) {
+      state.onlyTopJournalists = state.topicPrevFilters.onlyTopJournalists;
+      state.onlyFollowed = state.topicPrevFilters.onlyFollowed;
+    }
+    state.topicMode = false;
+    state.topicPrevFilters = null;
     document.getElementById('searchInput').value = '';
     renderCurrentView();
   });
@@ -2790,6 +2810,14 @@ async function init() {
 
   let searchTimer = null;
   document.getElementById('searchInput').addEventListener('input', e => {
+    // Typing a custom search leaves topic mode and restores the
+    // reader's own filter choices.
+    if (state.topicMode && state.topicPrevFilters) {
+      state.onlyTopJournalists = state.topicPrevFilters.onlyTopJournalists;
+      state.onlyFollowed = state.topicPrevFilters.onlyFollowed;
+    }
+    state.topicMode = false;
+    state.topicPrevFilters = null;
     state.searchQuery = e.target.value;
     state.searchLabel = '';
     clearTimeout(searchTimer);
