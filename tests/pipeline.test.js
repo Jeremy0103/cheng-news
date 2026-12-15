@@ -85,7 +85,7 @@ test('Category classifier routes education, sports, culture, and local warm stor
   assert.equal(classifyCategory('108課綱施行六週年：偏鄉高中師資調查', '教育部統計'), 'education');
   assert.equal(classifyCategory('台灣羽球男雙世界巡迴賽四強戰術數據分析', 'BWF 技術統計'), 'sports');
   assert.equal(classifyCategory('台灣獨立樂團赴東京音樂節巡演觀察', '電影與音樂文化'), 'culture');
-  assert.equal(classifyCategory('屏東行動圖書車 15 年：退休司機守護偏鄉閱讀', '地方職人與志工'), 'local');
+  assert.equal(classifyCategory('屏東行動圖書車 15 年：退休司機守護偏鄉閱讀', '地方職人與志工'), 'society');
   // Fire/disaster must NOT go into local warm stories
   assert.equal(classifyCategory('新北中和鐵皮屋大火尋獲遺體', '消防人員現場搜救', [], 'local'), 'society');
 });
@@ -105,7 +105,7 @@ test('Category classifier regression: 2026-12-14 misplacement audit cases', () =
     ['新北青山國中小樂團赴新加坡演出 台星民謠交織驚豔全場', 'culture'],
     ['顧立雄籲民眾：屋頂別裝設不合法的衛星系統基準站', 'politics'],
     ['南韓掀多巴胺購物熱潮 下單不用花錢', 'culture'],
-    ['中市橋梁養護7連霸獲「金路獎」六都第一 公共工程6案獲金質獎創歷年最佳紀錄', 'local'],
+    ['中市橋梁養護7連霸獲「金路獎」六都第一 公共工程6案獲金質獎創歷年最佳紀錄', 'society'],
     ['世紀民生奪國防部2.47億元無人機標案', 'politics'],
     ['泰晤士報：英國考慮看齊歐盟，大幅提高中國汽車進口關稅', 'finance'],
     ['中國北斗基準站全台已設47處 顧立雄：國防部密切掌握', 'politics'],
@@ -116,7 +116,7 @@ test('Category classifier regression: 2026-12-14 misplacement audit cases', () =
     ['旗山里長當選人遭圍毆，嫌犯1至5萬交保：司法如何接住熟人社會的恐懼？', 'society'],
     ['住台北教召竟抽中「金馬獎」！他崩潰喊「要怎麼去」 退將曝背後作戰考量', 'politics'],
     ['專訪／雷同沈玉琳！資深製作人急性白血病狂燒200萬 妹捐骨髓幫續命', 'culture'],
-    ['台北移民節 移民署「十八骰仔」懷舊童玩寓教於樂', 'local'],
+    ['台北移民節 移民署「十八骰仔」懷舊童玩寓教於樂', 'society'],
     ['海巡攔截「中國直送」非法禽流感疫苗 4萬毫升可供12.5萬隻家禽施打', 'society'],
     ['塞爾維亞炸藥工廠爆炸 已14死逾千傷、6千人被迫撤離', 'world'],
     ['育秀AI論文決賽 Reddy Ibrachim等3人團隊特優', 'education'],
@@ -125,7 +125,7 @@ test('Category classifier regression: 2026-12-14 misplacement audit cases', () =
     ['防詐不死背公式 台師大推桌遊見人性弱點破解詐騙', 'education'],
     ['賴總統出席四語共響文化美食音樂祭 持續打造開放包容社會', 'culture'],
     ['基隆辦全國語文競賽 入口設計引討論增氣球標語優化', 'education'],
-    ['屏東聖誕節泡泡秀噴到狂流淚 縣府籲民眾避免接觸眼睛', 'local'],
+    ['屏東聖誕節泡泡秀噴到狂流淚 縣府籲民眾避免接觸眼睛', 'society'],
     ['Google發表新圖像模型 可一鍵去背精準修圖', 'tech'],
     ['颱風樺加沙逼近 台灣東部豪雨特報 停班停課資訊一次看', 'env'],
     ['桃園機場航班大亂 旅客苦等4小時', 'env']
@@ -146,7 +146,7 @@ test('Category classifier regression: 2026-12-14 misplacement audit cases', () =
     ['以色列新總理擬赴美會川普 外長宣布與西班牙愛爾蘭修復關係', 'world'],
     ['LTN投票箱》台北車站禁「坐躺臥」新規定 你的看法是？', 'politics'],
     ['神救援！海巡上尉休假買鹹酥雞 路見警匪追逐勇擒嫌犯', 'society'],
-    ['歷史建築彰化梨春園修復彩繪竣工 北管傳承再添亮點', 'local']
+    ['歷史建築彰化梨春園修復彩繪竣工 北管傳承再添亮點', 'society']
   ];
   for (const [title, expected] of cases2) {
     assert.equal(classifyCategory(title, '', [], 'env', ''), expected, title);
@@ -381,6 +381,16 @@ test('Live audit 2026-12-15: residual misplacements stay fixed', () => {
   assert.ok(!/雙殺|大逃殺|專家曝/.test(fb.calmTitle));
 });
 
+test('Interest topics route to their categories (2026-12-15)', () => {
+  assert.equal(classifyCategory('交通部推動人本交通改善計畫，兩年內完成百處行穿線退縮', '', [], 'env', ''), 'env');
+  assert.equal(classifyCategory('民間團體呼籲交通零死亡願景入法，行人地獄問題待解', '', [], 'env', ''), 'env');
+  assert.equal(classifyCategory('教育部檢討雙語政策，偏鄉雙語師資缺口擴大', '', [], 'env', ''), 'education');
+  assert.equal(classifyCategory('全球基督教人口成長趨緩，亞洲教會宣教模式轉型', '', [], 'env', ''), 'culture');
+  assert.equal(classifyCategory('酒駕肇事撞死騎士，檢方聲押駕駛', '', [], 'env', ''), 'society');
+  assert.equal(classifyCategory('社區營造獲獎，青年返鄉推動地方創生', '', [], 'env', ''), 'society');
+  assert.equal(classifyCategory('立法院三讀通過宗教團體法修正案', '', [], 'env', ''), 'politics');
+});
+
 test('Journalist extraction rejects non-person desk entities', () => {
   const book = extractJournalist('精選書摘', '某本書摘錄', '摘要內容', '關鍵評論網');
   assert.equal(book.isAnonymous, true);
@@ -556,11 +566,14 @@ test('Batch2 APIs: servicebar, morning digest, event follows, push subscribe', a
   }
 });
 
-test('Society category: incidents and disputes route to society, local stories stay local', () => {
+test('Society category: incidents and local stories share 地方與社會', () => {
   assert.equal(classifyCategory('台中大遠百偷拍狼！22歲日籍男聲押', '', [], 'local', 'ltn-life'), 'society');
   assert.equal(classifyCategory('高雄醫美診所休診引消費者恐慌 衛生局介入查察', '', [], 'local', 'cna-life'), 'society');
   assert.equal(classifyCategory('她拒檢遭噴辣椒水、電擊倒地！執法影片惹議', '', [], 'local', 'ebc-realtime'), 'society');
-  assert.equal(classifyCategory('新竹縣表揚典範志工 服務時數高達7萬小時', '', [], 'local', 'ltn-life'), 'local');
-  assert.equal(CATEGORY_MAP.local.label, '地方與人文');
-  assert.equal(CATEGORY_MAP.society.label, '社會');
+  assert.equal(classifyCategory('新竹縣表揚典範志工 服務時數高達7萬小時', '', [], 'local', 'ltn-life'), 'society');
+  assert.equal(CATEGORY_MAP.society.label, '地方與社會');
+  assert.equal(CATEGORY_MAP.env.label, '交通與環境');
+  assert.equal(CATEGORY_MAP.education.label, '教育與雙語');
+  assert.equal(CATEGORY_MAP.culture.label, '藝文與信仰');
+  assert.equal(CATEGORY_MAP.local, undefined);
 });
