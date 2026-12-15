@@ -1205,8 +1205,8 @@ async function renderHomeOrCategory(catId) {
         <span class="interest-label">關注議題</span>
         <button class="chip-btn" data-topic-q="人本交通|行人安全|行人地獄|行穿線|人行道|通學步道|庇護島|行人優先|人行空間|路口改善">人本交通</button>
         <button class="chip-btn" data-topic-q="零死亡|交通零死亡|Vision Zero|道路安全|交通安全|行人安全|交通死亡|路口改善|標線改善|酒駕防制">交通零死亡願景</button>
-        <button class="chip-btn" data-topic-q="雙語政策|雙語教育|雙語|EMI|英語授課|全英語|英語教育|沉浸式英語|雙語教學">臺灣雙語政策</button>
-        <button class="chip-btn" data-topic-q="基督教|基督徒|教會|宣教|福音|牧師|宣教師|傳道|信仰趨勢|基督教趨勢">台灣與全球基督教趨勢</button>
+        <button class="chip-btn" data-topic-q="雙語政策|雙語教育|雙語教學|雙語學校|雙語師資|雙語|全英語授課|沉浸式英語|英語教育|英文教育">臺灣雙語政策</button>
+        <button class="chip-btn" data-topic-q="基督教|基督徒|教會|宣教|傳福音|福音派|牧師|宣教師|傳道|信仰趨勢|基督教趨勢">台灣與全球基督教趨勢</button>
       </section>
     `;
   }
