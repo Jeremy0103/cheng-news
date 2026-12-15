@@ -45,6 +45,7 @@ const state = {
   onlyFollowed: false,
   sortMode: 'quality',
   searchQuery: '',
+  searchLabel: '',
   journalistBeat: 'all',
   weeklyOnlySaved: false,
   metaStats: { articlesCount: 0, noiseCount: 0, journalistsCount: 0, clustersCount: 0 },
@@ -1165,7 +1166,7 @@ async function renderHomeOrCategory(catId) {
   if (state.searchQuery) {
     html += `
       <section class="card search-banner">
-        <span>搜尋「<strong>${escapeHtml(state.searchQuery)}</strong>」共 ${items.length} 則${state.onlyTopJournalists ? '（已套用具名記者篩選）' : ''}</span>
+        <span>搜尋「<strong>${escapeHtml(state.searchLabel || state.searchQuery)}</strong>」共 ${items.length} 則${state.onlyTopJournalists ? '（已套用具名記者篩選）' : ''}</span>
         <button id="btnClearSearch" class="btn btn-sm">清除搜尋</button>
       </section>
     `;
@@ -2476,8 +2477,9 @@ function bindFeedEvents() {
   unbound('[data-topic-q]').forEach(el => {
     el.addEventListener('click', () => {
       state.searchQuery = el.dataset.topicQ;
+      state.searchLabel = el.textContent.trim();
       const input = document.getElementById('searchInput');
-      if (input) input.value = state.searchQuery;
+      if (input) input.value = state.searchLabel;
       renderCurrentView();
     });
   });
@@ -2583,6 +2585,7 @@ function bindFeedEvents() {
 
   document.getElementById('btnClearSearch')?.addEventListener('click', () => {
     state.searchQuery = '';
+    state.searchLabel = '';
     document.getElementById('searchInput').value = '';
     renderCurrentView();
   });
@@ -2788,6 +2791,7 @@ async function init() {
   let searchTimer = null;
   document.getElementById('searchInput').addEventListener('input', e => {
     state.searchQuery = e.target.value;
+    state.searchLabel = '';
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       if (['weekly', 'journalists', 'analyzer', 'charter'].includes(state.activeTab)) {
