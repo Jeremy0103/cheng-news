@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { getDb } from '../src/db/database.js';
 import { parseFeedXml } from '../src/services/rssParser.js';
 import {
@@ -582,4 +583,35 @@ test('Society category: incidents and local stories share 地方與社會', () =
   assert.equal(CATEGORY_MAP.education.label, '教育與雙語');
   assert.equal(CATEGORY_MAP.culture.label, '藝文與信仰');
   assert.equal(CATEGORY_MAP.local, undefined);
+});
+
+test('Interest topics: chip search shows all matches and honours terms beyond the eighth', async () => {
+  // The chip handler must temporarily lift the named-journalist filter;
+  // otherwise a topic tap shows only the filtered subset.
+  const appJs = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const handler = appJs.slice(appJs.indexOf("unbound('[data-topic-q]')"));
+  assert.ok(handler.includes('state.topicMode = true'));
+  assert.ok(handler.includes('state.onlyTopJournalists = false'));
+  assert.ok(handler.includes('state.onlyFollowed = false'));
+
+  const db = getDb(':memory:');
+  const now = new Date().toISOString();
+  const ins = db.prepare(`INSERT INTO articles (id, source_id, outlet, spectrum, spectrum_label, category, original_title, calm_title, summary, url, journalist_id, journalist_name, is_anonymous, published_at, fetched_at, is_weekly_feature) VALUES (?, 'test-src', '測試媒體', 'public', '公共', ?, ?, ?, ?, ?, '', '', 1, ?, ?, 0)`);
+  ins.run('topic_1', 'env', '市府推動行人優先 路口改善工程完工', '市府推動行人優先，路口改善工程完工', '市府完成路口改善工程。', 'https://example.com/t1', now, now);
+  ins.run('topic_2', 'education', '大學全英語課程擴大 雙語教學邁入新階段', '大學全英語課程擴大，雙語教學邁入新階段', '大學擴大全英語課程。', 'https://example.com/t2', now, now);
+
+  const app = createApp(db);
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const trafficQ = encodeURIComponent('人本交通|行人安全|行人地獄|行穿線|人行道|通學步道|庇護島|行人優先|人行空間|路口改善');
+    const traffic = await (await fetch(`${base}/api/feed?category=home&q=${trafficQ}&onlyTopJournalists=0&limit=36`)).json();
+    assert.ok(traffic.items.some(i => i.id === 'topic_1'), 'ninth/tenth chip terms must match');
+
+    const bilingualQ = encodeURIComponent('雙語政策|雙語教育|雙語|EMI|英語授課|全英語|英語教育|沉浸式英語|雙語教學');
+    const bilingual = await (await fetch(`${base}/api/feed?category=home&q=${bilingualQ}&onlyTopJournalists=0&limit=36`)).json();
+    assert.ok(bilingual.items.some(i => i.id === 'topic_2'), 'bilingual chip terms must match anonymous reports when the filter is lifted');
+  } finally {
+    server.close();
+  }
 });
