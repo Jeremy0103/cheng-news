@@ -325,5 +325,16 @@ export const NEWS_SOURCES = [
     isFeatureSource: false,
     credibilityPrior: 74,
     bingFilterHost: 'www.chinatimes.com'
+  },
+  // === 宗教媒體（基督教趨勢） ===
+  {
+    id: 'tcnn',
+    outlet: '台灣教會公報',
+    spectrum: 'religious',
+    spectrumLabel: '宗教媒體',
+    defaultCategory: 'culture',
+    url: 'https://tcnn.org.tw/feed',
+    isFeatureSource: false,
+    credibilityPrior: 78
   }
 ];
