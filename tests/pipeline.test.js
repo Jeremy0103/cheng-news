@@ -173,6 +173,18 @@ test('Category classifier regression: 2026-12-14 misplacement audit cases', () =
   assert.equal(classifyCategory('藏壽司攜手《超人力霸王》 21款限定扭蛋搶客', '', [], 'env', '', 'business'), 'consumer');
   assert.equal(classifyCategory('高雄國際姊妹校6年增近1倍 歐美紐澳大增40校', '', [], 'env', '', 'Kaohsiung'), 'education');
   assert.equal(classifyCategory('泰晤士報：英國考慮看齊歐盟，大幅提高中國汽車進口關稅', '', [], 'env', ''), 'finance');
+  // Round 2026-12-15: live spot-check misplacements
+  assert.equal(classifyCategory('進口水果注意：越南榴槤、日本草莓農藥超標，中國桂花驗出蘇丹紅', '', [], 'env', '', '國際'), 'env');
+  assert.equal(classifyCategory('蕭美琴：數位韌性為全社會工程，台灣將持續以科技強化防線，馬拉松式長跑不能停', '', [], 'env', ''), 'politics');
+  assert.equal(classifyCategory('《社會救助法》公聽會凝聚共識：廢除不合時宜的「虛擬所得」與「家戶合計」規定', '', [], 'env', ''), 'society');
+  assert.equal(classifyCategory('清大視障生大二創業登蝦皮銷售冠軍 靠3D列印助盲友「摸」見世界', '', [], 'env', ''), 'education');
+  assert.equal(classifyCategory('教育部研議校事會議回歸教評會，教團籲改革調查模式', '', [], 'env', '', '生活'), 'education');
+  assert.equal(classifyCategory('新北U18顏承君超前安 新北藍隊擊敗澳洲維多利亞', '', [], 'env', ''), 'sports');
+  // Plain-title rule fallback: clickbait devices found live on 2026-12-15
+  assert.ok(!desensationalizeTitle('Apple重大宣布：iCloud+升級不漲價「3神級服務」免費送').calmTitle.includes('神級'));
+  assert.ok(!desensationalizeTitle('Apple重大宣布：iCloud+升級不漲價「3神級服務」免費送').calmTitle.includes('重大宣布'));
+  assert.ok(!desensationalizeTitle('出租2月房客輕生淪凶宅 房東獲賠188萬大逆轉 二審撤銷關鍵曝光').calmTitle.includes('曝光'));
+  assert.ok(!desensationalizeTitle('今年全球14起規模7地震 台灣「有感次數16年最少」很反常').calmTitle.includes('反常'));
   // Gossip stays noise even when the source files it under entertainment
   assert.equal(evaluateNoiseFilter('爆約會「大11歲日男星」！21歲乃木坂46成員急道歉', '').isNoise, true);
   assert.equal(evaluateNoiseFilter('神秘人砸120萬買下Dior外套回贈！網瘋猜老公出手 賈永婕回應了', '').isNoise, true);
