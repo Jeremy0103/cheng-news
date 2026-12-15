@@ -651,7 +651,7 @@ export function createApp(customDb = null) {
     }
     if (q && String(q).trim()) {
       // '|' separates alternative terms (interest-topic chips use this)
-      const terms = String(q).split('|').map(t => t.trim()).filter(Boolean).slice(0, 8);
+      const terms = String(q).split('|').map(t => t.trim()).filter(Boolean).slice(0, 12);
       const groups = terms.map(() => '(a.calm_title LIKE ? OR a.original_title LIKE ? OR a.summary LIKE ? OR a.outlet LIKE ? OR a.journalist_name LIKE ?)');
       where.push(`(${groups.join(' OR ')})`);
       for (const t of terms) {
