@@ -436,7 +436,15 @@ function renderNav() {
     html += `<button class="nav-tab ${state.activeTab === tab.id ? 'active' : ''}" data-tab="${tab.id}">${escapeHtml(tab.label)}</button>`;
   });
   nav.innerHTML = html;
-  nav.querySelector('.nav-tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  // Hide the scroll arrow when every tab already fits (desktop).
+  const wrap = nav.closest('.main-nav-wrap');
+  if (wrap) {
+    const fits = nav.scrollWidth <= nav.clientWidth + 1;
+    wrap.classList.toggle('nav-fits', fits);
+    if (!fits) nav.querySelector('.nav-tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  } else {
+    nav.querySelector('.nav-tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }
   nav.querySelectorAll('.nav-tab').forEach(btn => {
     btn.addEventListener('click', () => {
       state.activeTab = btn.dataset.tab;

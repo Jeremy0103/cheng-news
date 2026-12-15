@@ -1504,6 +1504,14 @@ html, body { overflow-x: clip; }
 /* ---- Mobile fixes round 7 (2026-12-14): nav gutter width ---- */
 .main-nav { width: calc(100% - 36px); }
 
+/* ---- Desktop nav fit (2026-12-15): all 16 tabs on one line ---- */
+@media (min-width: 1025px) {
+  .main-nav { width: 100%; margin-right: 0; padding-right: 0; justify-content: space-between; }
+  .main-nav .nav-tab { flex: 1 1 auto; text-align: center; padding: 10px 2px; font-size: calc(13.5px * var(--font-scale, 1)); white-space: nowrap; }
+  .main-nav .nav-divider { margin: 0 2px; flex-shrink: 0; }
+  .main-nav-wrap.nav-fits::after { display: none; }
+}
+
 /* ---- Local weather (2026-12-14) ---- */
 .weather-main { font-weight: 700; color: var(--accent); border-color: var(--accent); }
 .text-link {
