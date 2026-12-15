@@ -1098,19 +1098,25 @@ async function renderHomeOrCategory(catId) {
     followedIds: state.onlyFollowed ? [...state.followedJournalists].join(',') : '',
     q: state.searchQuery,
     sort: state.sortMode,
-    limit: catId === 'home' ? '60' : '48'
+    limit: '36'
   });
 
-  const [feedData, weeklyData, journalistsData, tickerData, morningData, serviceData] = await Promise.all([
+  // First paint waits only for the news feed itself; the morning card,
+  // service bar, weekly rail and journalist picks fill in right after.
+  const [feedData, tickerData] = await Promise.all([
     api(`/api/feed?${params.toString()}`),
-    catId === 'home' ? api('/api/weekly') : Promise.resolve({ items: [] }),
-    catId === 'home' ? api('/api/journalists?limit=4') : Promise.resolve({ items: [] }),
     catId === 'home' && !state.searchQuery
       ? api('/api/feed?category=home&sort=time&onlyTopJournalists=0&limit=8')
-      : Promise.resolve({ items: [] }),
-    catId === 'home' && !state.searchQuery ? geoQuery().then(q => api(`/api/morning${q}`)).catch(() => null) : Promise.resolve(null),
-    catId === 'home' && !state.searchQuery ? geoQuery().then(q => api(`/api/servicebar${q}`)).catch(() => null) : Promise.resolve(null)
+      : Promise.resolve({ items: [] })
   ]);
+  const extrasPromise = catId === 'home' && !state.searchQuery
+    ? Promise.all([
+        geoQuery().then(q => api(`/api/morning${q}`)).catch(() => null),
+        geoQuery().then(q => api(`/api/servicebar${q}`)).catch(() => null),
+        api('/api/weekly').catch(() => ({ items: [] })),
+        api('/api/journalists?limit=4').catch(() => ({ items: [] }))
+      ])
+    : null;
 
   const rawItems = feedData.items || [];
   const items = groupClusterItems(rawItems);
@@ -1127,10 +1133,9 @@ async function renderHomeOrCategory(catId) {
     state.emptyRetries = 0;
   }
 
-  // Morning digest card + analyzer promo (first screen)
-  if (catId === 'home' && !state.searchQuery && morningData) {
-    html += renderMorningCard(morningData);
-    html += renderAnalyzerPromo();
+  // Morning digest card + analyzer promo (first screen; filled in phase 2)
+  if (catId === 'home' && !state.searchQuery) {
+    html += '<div id="morningSlot"></div>';
   }
 
   // Breaking-news ticker (latest first, regardless of quality sort)
@@ -1151,9 +1156,9 @@ async function renderHomeOrCategory(catId) {
     `;
   }
 
-  // 民生服務條
-  if (catId === 'home' && !state.searchQuery && serviceData) {
-    html += renderServiceBar(serviceData);
+  // 民生服務條 (filled in phase 2)
+  if (catId === 'home' && !state.searchQuery) {
+    html += '<div id="serviceSlot"></div>';
   }
 
   // Search state banner
@@ -1190,6 +1195,19 @@ async function renderHomeOrCategory(catId) {
 
   html += renderControlBar();
 
+  // Reader interest topics: one-tap entry into the four tracked themes
+  if (catId === 'home' && !state.searchQuery) {
+    html += `
+      <section class="interest-chips" aria-label="關注議題">
+        <span class="interest-label">關注議題</span>
+        <button class="chip-btn" data-topic-q="人本交通|行人安全|行人地獄|行穿線|人行道|通學步道|庇護島">人本交通</button>
+        <button class="chip-btn" data-topic-q="零死亡|交通安全|道路安全|行人">交通零死亡願景</button>
+        <button class="chip-btn" data-topic-q="雙語|EMI|英語授課|英文教育">臺灣雙語政策</button>
+        <button class="chip-btn" data-topic-q="基督教|教會|宣教|福音|牧師">台灣與全球基督教趨勢</button>
+      </section>
+    `;
+  }
+
   if (items.length === 0) {
     html += `
       <div class="card loading-box">
@@ -1207,9 +1225,9 @@ async function renderHomeOrCategory(catId) {
     const hero = items.find(a => a.clusterOutletCount >= 2 && !a.isAnonymous) || items[0];
     const rest = items.filter(a => a.id !== hero.id);
     const hardItems = rest.filter(a => ['politics', 'finance', 'world', 'tech', 'env', 'education'].includes(a.category));
-    const softItems = rest.filter(a => ['sports', 'culture', 'local', 'consumer'].includes(a.category));
-    const weeklyPreview = (weeklyData.items || []).slice(0, 3);
-    const topJournalists = journalistsData.items || [];
+    const softItems = rest.filter(a => ['sports', 'culture', 'society', 'consumer'].includes(a.category));
+    const weeklyPreview = [];
+    const topJournalists = [];
     const hFollowed = hero.journalistId && state.followedJournalists.has(hero.journalistId);
 
     html += `
@@ -1273,7 +1291,7 @@ async function renderHomeOrCategory(catId) {
               <h2>AI 每週優質專題精選</h2>
               <button class="text-link" style="color:var(--primary);font-weight:600;" data-jump-tab="weekly">查看全部 →</button>
             </div>
-            <div>
+            <div id="weeklyRailItems">
               ${weeklyPreview.map(w => `
                 <div class="rail-item" data-article-id="${w.id}">
                   <div class="card-meta">
@@ -1353,7 +1371,7 @@ async function renderHomeOrCategory(catId) {
           <div class="section-header">
             <div>
               <h2>公共與知性焦點</h2>
-              <p>政治與政策、財經與產業、國際與地緣、科技與科學、環境與民生、教育與學習</p>
+              <p>政治與政策、財經與產業、國際與地緣、科技與科學、交通與環境、教育與雙語</p>
             </div>
           </div>
           <div class="articles-grid">
@@ -1373,8 +1391,8 @@ async function renderHomeOrCategory(catId) {
             </div>
             <div style="display:flex;gap:6px;">
               <button class="btn btn-sm" data-jump-tab="sports">國內外體育</button>
-              <button class="btn btn-sm" data-jump-tab="culture">藝文與流行</button>
-              <button class="btn btn-sm" data-jump-tab="local">地方與人文</button>
+              <button class="btn btn-sm" data-jump-tab="culture">藝文與信仰</button>
+              <button class="btn btn-sm" data-jump-tab="society">地方與社會</button>
             </div>
           </div>
           <div class="articles-grid">
@@ -1384,59 +1402,97 @@ async function renderHomeOrCategory(catId) {
       `;
     }
 
-    if (topJournalists.length > 0) {
-      html += `
-        <section class="section-block section-divider">
-          <div class="section-header">
-            <div>
-              <h2>高專業權重記者推薦（實時從最新報導計算）</h2>
-              <p>已自動排除「綜合報導／網搜小組」等無署名內容，追蹤具名負責的好記者</p>
-            </div>
-            <button class="text-link" style="color:var(--primary);font-weight:600;" data-jump-tab="journalists">查看全部 ${state.metaStats.journalistsCount} 位記者 →</button>
-          </div>
-          <div class="journalist-grid cols-4">
-            ${topJournalists.map(j => {
-              const followed = state.followedJournalists.has(j.id);
-              return `
-                <div class="card journalist-card" data-journalist-id="${j.id}">
-                  <div style="display:flex;flex-direction:column;gap:8px;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                      <div style="display:flex;align-items:center;gap:8px;">
-                        <span class="avatar">${escapeHtml(j.name.slice(0, 1))}</span>
-                        <div>
-                          <div style="font-weight:700;">${escapeHtml(j.name)}</div>
-                          <div class="time-label">${escapeHtml(j.outlet)}</div>
-                        </div>
-                      </div>
-                      <span class="badge badge-success tabular">${j.score}</span>
-                    </div>
-                    <div class="tag-row">
-                      <span class="badge badge-neutral">${escapeHtml(j.primaryBeatLabel)}</span>
-                      ${j.boostPct > 0 ? `<span class="badge badge-primary">本期推薦記者</span>` : ''}
-                    </div>
-                    <p style="margin:0;font-size:12px;color:var(--muted);">${escapeHtml(j.bio)}</p>
-                  </div>
-                  <div class="card-footer">
-                    <span class="time-label tabular">入選 ${j.articlesCount} 篇</span>
-                    <button class="btn btn-sm ${followed ? 'btn-primary' : ''}" data-follow-id="${j.id}">${followed ? '已追蹤' : '＋追蹤'}</button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </section>
-      `;
-    }
+    html += '<div id="topJournalistsSlot"></div>';
   } else {
     html += `
-      <div class="articles-grid cols-2">
+      <div class="articles-grid cols-2" id="categoryGrid">
         ${items.map(renderArticleCard).join('')}
       </div>
     `;
   }
 
+  if (rawItems.length >= 36) {
+    html += `
+      <div class="load-more-row">
+        <button class="btn" id="btnLoadMore">載入更多報導</button>
+      </div>
+    `;
+  }
+
   main.innerHTML = html;
+  state.feedRawCount = rawItems.length;
+  state.feedSeenIds = new Set(rawItems.map(a => a.id));
   bindFeedEvents();
+
+  // Phase 2: fill morning card, service bar, weekly rail, journalist picks
+  if (extrasPromise) {
+    extrasPromise.then(([morningData, serviceData, weeklyData, journalistsData]) => {
+      if (state.activeTab !== 'home' || state.searchQuery) return;
+      const morningSlot = document.getElementById('morningSlot');
+      if (morningSlot && morningData) morningSlot.innerHTML = renderMorningCard(morningData) + renderAnalyzerPromo();
+      const serviceSlot = document.getElementById('serviceSlot');
+      if (serviceSlot && serviceData) serviceSlot.innerHTML = renderServiceBar(serviceData);
+      const rail = document.getElementById('weeklyRailItems');
+      if (rail) {
+        rail.innerHTML = (weeklyData.items || []).slice(0, 3).map(w => `
+          <div class="rail-item" data-article-id="${w.id}">
+            <div class="card-meta">
+              <span class="cat-label">${escapeHtml(w.categoryLabel)}</span>
+              <span class="time-label tabular">深度評分 ${w.weeklyAiScore}・約 ${w.readMinutes} 分鐘</span>
+            </div>
+            <h3>${escapeHtml(w.calmTitle)}</h3>
+            <div class="time-label">${escapeHtml(w.outlet)}${!w.isAnonymous ? `｜${escapeHtml(w.journalistName)}` : ''}</div>
+          </div>
+        `).join('');
+      }
+      const jSlot = document.getElementById('topJournalistsSlot');
+      const topJournalists = journalistsData.items || [];
+      if (jSlot && topJournalists.length > 0) {
+        jSlot.innerHTML = `
+          <section class="section-block section-divider">
+            <div class="section-header">
+              <div>
+                <h2>高專業權重記者推薦（實時從最新報導計算）</h2>
+                <p>已自動排除「綜合報導／網搜小組」等無署名內容，追蹤具名負責的好記者</p>
+              </div>
+              <button class="text-link" style="color:var(--primary);font-weight:600;" data-jump-tab="journalists">查看全部 ${state.metaStats.journalistsCount} 位記者 →</button>
+            </div>
+            <div class="journalist-grid cols-4">
+              ${topJournalists.map(j => {
+                const followed = state.followedJournalists.has(j.id);
+                return `
+                  <div class="card journalist-card" data-journalist-id="${j.id}">
+                    <div style="display:flex;flex-direction:column;gap:8px;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                        <div style="display:flex;align-items:center;gap:8px;">
+                          <span class="avatar">${escapeHtml(j.name.slice(0, 1))}</span>
+                          <div>
+                            <div style="font-weight:700;">${escapeHtml(j.name)}</div>
+                            <div class="time-label">${escapeHtml(j.outlet)}</div>
+                          </div>
+                        </div>
+                        <span class="badge badge-success tabular">${j.score}</span>
+                      </div>
+                      <div class="tag-row">
+                        <span class="badge badge-neutral">${escapeHtml(j.primaryBeatLabel)}</span>
+                        ${j.boostPct > 0 ? `<span class="badge badge-primary">本期推薦記者</span>` : ''}
+                      </div>
+                      <p style="margin:0;font-size:12px;color:var(--muted);">${escapeHtml(j.bio)}</p>
+                    </div>
+                    <div class="card-footer">
+                      <span class="time-label tabular">入選 ${j.articlesCount} 篇</span>
+                      <button class="btn btn-sm ${followed ? 'btn-primary' : ''}" data-follow-id="${j.id}">${followed ? '已追蹤' : '＋追蹤'}</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+        `;
+      }
+      bindFeedEvents();
+    }).catch(() => {});
+  }
 }
 
 async function renderWeeklyView() {
@@ -2385,34 +2441,86 @@ function bindFeedEvents() {
     });
   }
 
-  main.querySelectorAll('[data-stop-prop]').forEach(el => {
+  // bindFeedEvents runs again after phase-2 slots fill; skip already-bound nodes
+  const unbound = (sel) => [...main.querySelectorAll(sel)].filter(el => !el.dataset.bound && (el.dataset.bound = '1'));
+
+  unbound('[data-stop-prop]').forEach(el => {
     el.addEventListener('click', e => e.stopPropagation());
   });
 
-  main.querySelectorAll('[data-article-id]').forEach(el => {
+  unbound('[data-article-id]').forEach(el => {
     el.addEventListener('click', () => openArticleDetail(el.dataset.articleId));
   });
 
-  main.querySelectorAll('[data-journalist-id]').forEach(el => {
+  unbound('[data-journalist-id]').forEach(el => {
     el.addEventListener('click', e => {
       e.stopPropagation();
       openJournalistDetail(el.dataset.journalistId);
     });
   });
 
-  main.querySelectorAll('[data-follow-id]').forEach(el => {
+  unbound('[data-follow-id]').forEach(el => {
     el.addEventListener('click', async e => {
       e.stopPropagation();
       try { await toggleFollow(el.dataset.followId); } catch (err) { showToast(err.message); }
     });
   });
 
-  main.querySelectorAll('[data-follow-cluster]').forEach(el => {
+  unbound('[data-follow-cluster]').forEach(el => {
     el.addEventListener('click', async e => {
       e.stopPropagation();
       try { await toggleEventFollow(el.dataset.followCluster); } catch (err) { showToast(err.message); }
     });
   });
+
+  unbound('[data-topic-q]').forEach(el => {
+    el.addEventListener('click', () => {
+      state.searchQuery = el.dataset.topicQ;
+      const input = document.getElementById('searchInput');
+      if (input) input.value = state.searchQuery;
+      renderCurrentView();
+    });
+  });
+
+  const loadMoreBtn = main.querySelector('#btnLoadMore');
+  if (loadMoreBtn && !loadMoreBtn.dataset.bound) {
+    loadMoreBtn.dataset.bound = '1';
+    loadMoreBtn.addEventListener('click', async () => {
+      loadMoreBtn.disabled = true;
+      loadMoreBtn.textContent = '載入中...';
+      try {
+        const params = new URLSearchParams({
+          category: state.activeTab,
+          onlyTopJournalists: state.onlyTopJournalists ? '1' : '0',
+          onlyFollowed: state.onlyFollowed ? '1' : '0',
+          followedIds: state.onlyFollowed ? [...state.followedJournalists].join(',') : '',
+          q: state.searchQuery,
+          sort: state.sortMode,
+          limit: '36',
+          offset: String(state.feedRawCount || 0)
+        });
+        const data = await api(`/api/feed?${params.toString()}`);
+        const fresh = (data.items || []).filter(a => !state.feedSeenIds.has(a.id));
+        fresh.forEach(a => state.feedSeenIds.add(a.id));
+        state.feedRawCount = (state.feedRawCount || 0) + (data.items || []).length;
+        const grid = document.getElementById('categoryGrid') || (() => {
+          const g = document.createElement('div');
+          g.className = 'articles-grid';
+          g.id = 'categoryGrid';
+          loadMoreBtn.closest('.load-more-row').before(g);
+          return g;
+        })();
+        grid.insertAdjacentHTML('beforeend', groupClusterItems(fresh).map(renderArticleCard).join(''));
+        bindFeedEvents();
+        if ((data.items || []).length < 36) loadMoreBtn.closest('.load-more-row').remove();
+        else { loadMoreBtn.disabled = false; loadMoreBtn.textContent = '載入更多報導'; }
+      } catch (err) {
+        showToast(err.message);
+        loadMoreBtn.disabled = false;
+        loadMoreBtn.textContent = '載入更多報導';
+      }
+    });
+  }
 
   document.getElementById('promoAnalyzeForm')?.addEventListener('submit', e => {
     e.preventDefault();
