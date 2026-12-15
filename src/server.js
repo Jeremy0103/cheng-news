@@ -300,10 +300,13 @@ export function createApp(customDb = null) {
       const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
       const ip = fwd || req.ip || '';
       if (ip && !/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1|::ffff:127\.)/.test(ip)) {
-        const r = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,lat,lon,city,regionName&lang=zh-CN`, { signal: AbortSignal.timeout(8000) });
+        const r = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,lat,lon,city,regionName,countryCode&lang=zh-CN`, { signal: AbortSignal.timeout(8000) });
         if (r.ok) {
           const j = await r.json();
-          if (j.status === 'success' && Number.isFinite(j.lat) && Number.isFinite(j.lon)) {
+          // Taiwan news site: an IP geolocated outside Taiwan (VPN, proxy,
+          // foreign checker) must not present a foreign city as the
+          // reader's local weather; fall through to the Taipei default.
+          if (j.status === 'success' && j.countryCode === 'TW' && Number.isFinite(j.lat) && Number.isFinite(j.lon)) {
             const w = await fetchWeatherFor(j.lat, j.lon);
             if (w) return { ...w, place: normalizePlace(String(j.city || j.regionName || nearestTwPlace(j.lat, j.lon) || '所在地').replace(/(市|縣|市|县)$/, '')), source: 'ip' };
           }
