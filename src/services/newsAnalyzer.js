@@ -327,16 +327,28 @@ export function classifyCategory(title = '', summary = '', categories = [], defa
   }
 
   // High-precision title overrides for common misplacements (ordered).
-  const strongSportsInTitle = /羽球|棒球|中職|MLB|NBA|WTT|ITTF|BWF|ATP|WTA|網球|桌球|奧運|亞運|世界盃|經典賽|全壘打|職籃|TPBL|PLG|奪金|金牌|封后|球后|賽事|聯賽|季後賽|世錦賽|錦標賽|霹靂舞|拳擊|田徑|馬拉松|世大運|亞錦賽|公開賽|總冠軍賽|奪冠|摘金|晉級|國家隊|代表隊|洋將|職棒|大聯盟|日職|交流賽|熱身賽/.test(title);
-  if (strongSportsInTitle && !/立法院|預算|體育署|立委|修法/.test(title)) return 'sports';
+  const strongSportsInTitle = /羽球|棒球|中職|MLB|NBA|WTT|ITTF|BWF|ATP|WTA|網球|桌球|奧運|亞運|世界盃|經典賽|全壘打|職籃|TPBL|PLG|奪金|金牌|封后|球后|賽事|聯賽|季後賽|世錦賽|錦標賽|霹靂舞|拳擊|田徑|馬拉松|世大運|亞錦賽|公開賽|總冠軍賽|奪冠|摘金|晉級|國家隊|代表隊|洋將|職棒|大聯盟|日職|交流賽|熱身賽|U12|U15|U18|U23|超前安|再見安|完封勝|完投|鋁棒|木棒聯賽/.test(title);
+  // A sports word used as a metaphor in a politics/policy title (e.g. a
+  // vice-presidential speech calling resilience a "marathon") must not
+  // pull the story into sports.
+  if (strongSportsInTitle && !/立法院|預算|體育署|立委|修法|蕭美琴|賴清德|總統|副總統|數位韌性|全社會防衛|韌性|政策|政府|國安|外交/.test(title)) return 'sports';
+  // Food-safety inspections are domestic consumer/environment news even
+  // when the title names the exporting countries.
+  if (/農藥超標|蘇丹紅|食安|食品.*(超標|檢驗|抽驗|不合格)|進口.*(水果|食品|農產品|水產)|抽驗.*(食品|油脂|蔬果|水果)/.test(title)) return 'env';
+  // Social-welfare legislation belongs to society, not arts/politics,
+  // even when the law's name appears in book-title brackets.
+  if (/社會救助|虛擬所得|家戶合計|低收入戶|中低收入|社會福利|社福|身心障礙者權益|老人福利|兒少福利/.test(title)) return 'society';
+  // University-student stories (entrepreneurship, research, competitions)
+  // are education even when written as human-interest features.
+  if (/大[一二三四]生|大學生|視障生|學生創業|校園創業|學生團隊|大專生/.test(title)) return 'education';
   if (/戰爭|停火|和平協議|軍援|制裁|核武|飛彈/.test(title) && /烏克蘭|俄|以色列|加薩|台海|軍演|北約|歐盟|美國|日本|伊朗|北韓/.test(title)) return 'world';
   if (/文化資產|文資|祭歌|祭典|樂團|演唱會|音樂會|演奏會|歌劇|舞台劇|影展|書展|特展|聯展|個展|美術館|博物館|故宮|書法|繪本|文學獎|電影|影集|專輯|歌手|舞團|劇團|合唱團|交響|巡演|演出|放映|開演|首演|燈會|燈季|火舞|音樂祭|美食祭|藝術節|兩廳院|文化交流|咖啡廳|流浪貓|流浪狗|動物園|耶誕城|新聞獎|銅管樂團|民謠|合唱|詩寫|微短劇|短劇|紙風車|藝術工程|專訪|勵志|硬舉|挑戰自我|人生故事|續命|製作人|購物熱潮|多巴胺|遊戲|電玩|Switch|PS5|Xbox|文史|褒揚/.test(title)) return 'culture';
   if (/紐約|華盛頓|華府|洛杉磯|倫敦|巴黎|柏林|東京|首爾|北京|雪梨|曼谷|莫斯科|基輔|耶路撒冷|開羅|維也納|布魯塞爾|馬尼拉|河內|吉隆坡|雅加達/.test(title) && /市長|總理|總統|首相|外長|國會|政府|遇害|遊行|選舉|大使|代表處/.test(title)) return 'world';
   if (/缺電|停電|跳電|電價|水庫|缺水|停水|供水|限水/.test(title)) return 'env';
   if (/教召|國防部|顧立雄|國防政策|國防預算|國防安全|國防自主|軍艦|戰機|F-16|後備軍人|動員|兵役|軍購|共諜|統戰|國安|情報|演習|無人機標案|民進黨|國民黨|民眾黨|立法院|立委|內閣|小內閣|總統府|總統大選|總統候選人|總統令|總統宣布|總統出席|總統接見|總統談話|總統表示|總統強調|總統指示|總統裁示|總統視察|總統頒|總統主持|市長|縣長|議長|副議長|市議會|縣議會|選舉|候選人|罷免|公投|賴清德|蕭美琴|卓榮泰|鄭麗君|柯文哲|朱立倫|黃國昌|韓國瑜|盧秀燕|何欣純|侯友宜|蔣萬安|陳其邁|黃偉哲|張善政|謝國樑|高虹安|外交部|雙城論壇|台辦|全民安全包|經費|預算|勞權|勞動部|勞工|勞教|修法|法案|三讀|公聽會|投票箱|民調|投票/.test(title)) return 'politics';
-  if (/《[^》]{2,30}》/.test(title) && !/戰爭|政治|自決|道德|正義|憲法|法律|總統|選舉|AI|科技|晶片|半導體|全球洞察|經濟|金融|股市|扭蛋|壽司|餐廳|美食|聯名|限定商品|搶客/.test(title)) return 'culture';
+  if (/《[^》]{2,30}》/.test(title) && !/戰爭|政治|自決|道德|正義|憲法|法律|總統|選舉|AI|科技|晶片|半導體|全球洞察|經濟|金融|股市|扭蛋|壽司|餐廳|美食|聯名|限定商品|搶客|法》|修法|公聽會|法案|條例|辦法/.test(title)) return 'culture';
   if (/天文|望遠鏡|黑洞|宇宙|星系|彗星|流星雨|日食|月食|星雲/.test(title)) return 'tech';
-  if (/霸凌成案|校園霸凌|私校霸凌|霸凌.*(學校|校園|學生|教師|私校)|校園|學校|大學|高中生|高中校|高級中學|高中職|高中部|國中生|國中校|國民中學|國中部|國小生|國小校|國民小學|國小部|幼兒園|學生會|學生團體|在校學生|學生權益|學生自治|學生宿舍|學生貸款|教師|校長|課綱|學測|會考|招生|畢業|科展|營養午餐|反霸凌|反詐宣導|語文競賽|論文決賽|論文競賽|朗讀|作文比賽|演講比賽|防詐|桌遊|姊妹校|職探|國中小|領隊|導遊|考照/.test(title)) return 'education';
+  if (/霸凌成案|校園霸凌|私校霸凌|霸凌.*(學校|校園|學生|教師|私校)|校園|學校|大學|高中生|高中校|高級中學|高中職|高中部|國中生|國中校|國民中學|國中部|國小生|國小校|國民小學|國小部|幼兒園|學生會|學生團體|在校學生|學生權益|學生自治|學生宿舍|學生貸款|教師|校長|課綱|學測|會考|招生|畢業|科展|營養午餐|反霸凌|反詐宣導|語文競賽|論文決賽|論文競賽|朗讀|作文比賽|演講比賽|防詐|桌遊|姊妹校|職探|國中小|領隊|導遊|考照|教育部|校事會議|教評會|教師法|校長遴選|私校退場|學雜費/.test(title)) return 'education';
   if (/台股|美股|股價|漲停|跌停|盤中|開盤|收盤|指數|期貨|升息|降息|央行|關稅|財報|營收|投顧|法人|聯準會|目標價|市占率|市占|族群|類股|綠海|這檔|逆勢上漲|匯率|新台幣|通膨|GDP|出口|貿易/.test(title)) return 'finance';
   if (/人工智慧|ChatGPT|Gemini|OpenAI|輝達|NVIDIA|半導體|晶片|量子|機器人|圖像模型|大模型|資安|駭客|Google.*模型|AI模型|生成式|天文|望遠鏡|宇宙|黑洞|iPhone|智慧眼鏡|智慧手錶|平板電腦|筆記型電腦|摺疊手機|手機發表|新機發表/.test(title) || /(^|[^A-Za-z])AI([^A-Za-z]|$)/.test(title)) return 'tech';
   if (/攔截|查緝|走私|起訴|逮捕|破獲|竊案|非法|車手|判無罪|賄選|判刑|詐團/.test(title)) return 'society';
@@ -445,7 +457,7 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
   }
 
   // Detect omitted subject / curiosity gap
-  if (/這件事|這東西|這招|這產業|這幾座|他竟|她竟|背後原因|真相曝光/.test(originalTitle)) {
+  if (/這件事|這東西|這招|這產業|這幾座|他竟|她竟|背後原因|真相曝光|關鍵曝光|原因曝光|結局曝光|重大宣布|神級|免費送|大逆轉|很反常|注意[：:]/.test(originalTitle)) {
     tags.push('釣魚懸念／省略主詞');
   }
 
@@ -474,6 +486,15 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
     .replace(/夾殺/g, '夾擊身亡')
     .replace(/「臟器外露」|臟器外露/g, '')
     .replace(/破表/g, '創新高')
+    .replace(/(重大|重磅|震撼)(宣布|公布|發表)/g, '$2')
+    .replace(/(\d+)\s*神級/g, '$1項')
+    .replace(/神級/g, '')
+    .replace(/免費送/g, '免費提供')
+    .replace(/大逆轉/g, '出現轉折')
+    .replace(/[，、\s]*(關鍵|原因|真相|結局|內幕)?曝光/g, '')
+    .replace(/很反常/g, '')
+    .replace(/注意[：:]/g, '：')
+    .replace(/淪凶宅/g, '成為凶宅')
     .replace(/：+/g, '：')
     .replace(/：\s+(?=[\u4e00-\u9fa5])/g, '：')
     .replace(/：$/, '')
