@@ -391,6 +391,12 @@ test('Interest topics route to their categories (2026-12-15)', () => {
   assert.equal(classifyCategory('立法院三讀通過宗教團體法修正案', '', [], 'env', ''), 'politics');
 });
 
+test('Live spot-check 2026-12-15 evening: exhibition, crash, university research', () => {
+  assert.equal(classifyCategory('「埃及之王：法老」吸75萬人次 奇美延長展期', '', [], 'env', ''), 'culture');
+  assert.equal(classifyCategory('統聯客運國道追撞大貨車13傷 車頭遭壓扁、駕駛一度受困', '', [], 'env', ''), 'society');
+  assert.equal(classifyCategory('AI監測蜂巢生態 捷克理工大學揭開蜜蜂鮮為人知習性', '', [], 'env', ''), 'tech');
+});
+
 test('Journalist extraction rejects non-person desk entities', () => {
   const book = extractJournalist('精選書摘', '某本書摘錄', '摘要內容', '關鍵評論網');
   assert.equal(book.isAnonymous, true);
