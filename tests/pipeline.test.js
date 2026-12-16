@@ -11,7 +11,7 @@ import {
   desensationalizeTitle,
   analyzeArticle
 } from '../src/services/newsAnalyzer.js';
-import { rebuildEventClusters, rebuildJournalistScores } from '../src/services/ingestionService.js';
+import { rebuildEventClusters, rebuildJournalistScores, mapWithConcurrency } from '../src/services/ingestionService.js';
 import { createApp } from '../src/server.js';
 import { CATEGORY_MAP } from '../src/config/categories.js';
 import { validateRewrittenTitle } from '../src/services/llmEnhancer.js';
@@ -268,6 +268,10 @@ test('End-to-end Express REST API works with SQLite persistence, clustering, fol
     assert.equal(health.status, 'ok');
     assert.equal(health.articlesCount, 2);
     assert.equal(health.journalistsCount, 2);
+    // Stability observability (2026-12-16 Render exit 134): memory + uptime exposed
+    assert.ok(health.memory.rssMB > 0);
+    assert.ok(health.memory.heapUsedMB > 0);
+    assert.ok(health.uptimeSec >= 0);
 
     const detail = await (await fetch(`${base}/api/articles/${a1.id}`)).json();
     assert.equal(detail.clusterArticles.length, 2);
@@ -614,4 +618,20 @@ test('Interest topics: chip search shows all matches and honours terms beyond th
   } finally {
     server.close();
   }
+});
+
+test('mapWithConcurrency caps parallel jobs and preserves order (Render 512MB stability)', async () => {
+  let active = 0;
+  let maxActive = 0;
+  const items = Array.from({ length: 20 }, (_, i) => i);
+  const results = await mapWithConcurrency(items, 4, async (n) => {
+    active++;
+    maxActive = Math.max(maxActive, active);
+    await new Promise(r => setTimeout(r, 5));
+    active--;
+    return n * 2;
+  });
+  assert.deepEqual(results, items.map(n => n * 2));
+  assert.ok(maxActive <= 4, `max concurrency ${maxActive} must stay within the cap`);
+  assert.deepEqual(await mapWithConcurrency([], 4, async n => n), []);
 });
