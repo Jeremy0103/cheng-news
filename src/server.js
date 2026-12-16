@@ -213,6 +213,8 @@ export function createApp(customDb = null) {
     const clustersCount = db.prepare('SELECT COUNT(*) as c FROM event_clusters').get().c;
     const lastRun = db.prepare('SELECT * FROM ingest_runs ORDER BY id DESC LIMIT 1').get() || null;
 
+    const mem = process.memoryUsage();
+    const mb = n => Math.round(n / 1048576);
     res.json({
       status: 'ok',
       app: '澄訊 CHENG NEWS',
@@ -222,6 +224,8 @@ export function createApp(customDb = null) {
       clustersCount,
       lastRun,
       isIngesting,
+      memory: { rssMB: mb(mem.rss), heapUsedMB: mb(mem.heapUsed), heapTotalMB: mb(mem.heapTotal) },
+      uptimeSec: Math.round(process.uptime()),
       llm: getLlmStatus()
     });
   });
