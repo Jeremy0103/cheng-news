@@ -5,6 +5,24 @@ import { fetchFeed, stripHtml } from './rssParser.js';
 import { analyzeArticle } from './newsAnalyzer.js';
 import { rewriteTitlesBatch } from './llmEnhancer.js';
 
+// Worker-pool map that preserves input order while capping how many
+// async jobs run at once. Ingestion runs on a 512MB Render free instance,
+// so unbounded Promise.all fan-outs (24+ feeds, OG fetches) can spike
+// memory hard enough to abort the process (exit 134); cap them instead.
+export async function mapWithConcurrency(items, limit, fn) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  async function worker() {
+    while (cursor < items.length) {
+      const i = cursor++;
+      results[i] = await fn(items[i], i);
+    }
+  }
+  const workers = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  return results;
+}
+
 const CJK_STOPWORDS = new Set([
   '中央', '央社', '社記', '記者', '台北', '新北', '高雄', '台中', '台灣', '報導',
   '表示', '指出', '今日', '今天', '昨日', '昨天', '今年', '明年', '目前', '相關',
@@ -378,7 +396,7 @@ async function fillMissingImages(db, analyzedItems) {
       needFetch.push(a);
     }
   }
-  const CONCURRENCY = 8;
+  const CONCURRENCY = 4;
   let cursor = 0;
   async function worker() {
     while (cursor < needFetch.length) {
@@ -389,12 +407,33 @@ async function fillMissingImages(db, analyzedItems) {
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, needFetch.length) }, () => worker()));
 }
 
+function logMemory(label) {
+  const m = process.memoryUsage();
+  const mb = n => Math.round(n / 1048576);
+  console.log(`[澄訊 CHENG NEWS] memory(${label}): rss=${mb(m.rss)}MB heapUsed=${mb(m.heapUsed)}MB heapTotal=${mb(m.heapTotal)}MB`);
+}
+
+// Never let two ingestion runs overlap (scheduled tick vs manual refresh):
+// stacked runs multiply peak memory on the small free instance.
+let ingestionInFlight = false;
+
+export async function runFullIngestion(db, opts = {}) {
+  if (ingestionInFlight) return { skipped: true, reason: 'already-running' };
+  ingestionInFlight = true;
+  try {
+    return await runFullIngestionInner(db, opts);
+  } finally {
+    ingestionInFlight = false;
+    logMemory('ingestion');
+  }
+}
+
 /**
  * 執行完整 RSS 抓取、過濾、分析、聚類與記者評分管線
  */
-export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
+async function runFullIngestionInner(db, { maxPerFeed = 18 } = {}) {
   const startedAt = new Date().toISOString();
-  const feedResults = await Promise.all(NEWS_SOURCES.map(src => fetchFeed(src, 8000)));
+  const feedResults = await mapWithConcurrency(NEWS_SOURCES, 6, src => fetchFeed(src, 8000));
 
   let totalFetched = 0;
   let passedCount = 0;
@@ -485,7 +524,7 @@ export async function runFullIngestion(db, { maxPerFeed = 18 } = {}) {
         if (!item.sourceSection && meta.section) item.sourceSection = meta.section;
       }
     }
-    await Promise.all(Array.from({ length: Math.min(8, enrichTargets.length) }, () => enrichWorker()));
+    await Promise.all(Array.from({ length: Math.min(4, enrichTargets.length) }, () => enrichWorker()));
   }
 
   // Phase 1: analyze everything first so cover images can be filled before writing
