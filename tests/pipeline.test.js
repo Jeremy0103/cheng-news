@@ -184,6 +184,10 @@ test('Category classifier regression: 2026-12-14 misplacement audit cases', () =
   // Plain-title rule fallback: clickbait devices found live on 2026-12-15
   assert.ok(!desensationalizeTitle('Apple重大宣布：iCloud+升級不漲價「3神級服務」免費送').calmTitle.includes('神級'));
   assert.ok(!desensationalizeTitle('Apple重大宣布：iCloud+升級不漲價「3神級服務」免費送').calmTitle.includes('重大宣布'));
+  // Fallback cleanup: sensational verbs and 獨家》 prefixes
+  assert.ok(!desensationalizeTitle('台股3萬8回來了！台積電狂飆 指數漲逾1200點').calmTitle.includes('狂飆'));
+  assert.ok(!desensationalizeTitle('獨家》台中94億焚化廠BOT涉圖利').calmTitle.startsWith('獨家》'));
+  assert.ok(!desensationalizeTitle('3萬年輕人變肥羊！詐團狂撈1534萬').calmTitle.includes('肥羊'));
   assert.ok(!desensationalizeTitle('出租2月房客輕生淪凶宅 房東獲賠188萬大逆轉 二審撤銷關鍵曝光').calmTitle.includes('曝光'));
   assert.ok(!desensationalizeTitle('今年全球14起規模7地震 台灣「有感次數16年最少」很反常').calmTitle.includes('反常'));
   // Gossip stays noise even when the source files it under entertainment
@@ -634,4 +638,23 @@ test('mapWithConcurrency caps parallel jobs and preserves order (Render 512MB st
   assert.deepEqual(results, items.map(n => n * 2));
   assert.ok(maxActive <= 4, `max concurrency ${maxActive} must stay within the cap`);
   assert.deepEqual(await mapWithConcurrency([], 4, async n => n), []);
+});
+
+test('Byline and title-rewrite validation regressions (2026-12-17)', () => {
+  // Page-level author (e.g. SETN JSON-LD byline 李鴻典) counts as named
+  const setn = extractJournalist('李鴻典', '移工懷孕產子可獲補助', '家務移工集結訴求調薪。', '三立新聞網');
+  assert.equal(setn.isAnonymous, false);
+  assert.equal(setn.name, '李鴻典');
+  // 記者會 is a press conference, not a name
+  const pressConf = extractJournalist('', '市府記者會公布新制', '記者會後市長受訪表示將推動。', '自由時報');
+  assert.equal(pressConf.isAnonymous, true);
+
+  // Validator must not reject traditional glyphs that merely resemble simplified ones
+  assert.ok(validateRewrittenTitle('台中后里5公里路段完成改善', '后里5公里路改善了', '市府完成改善。'));
+  assert.ok(validateRewrittenTitle('魏姓男子涉嫌詐騙遭逮', '魏男詐騙被逮', '警方逮捕魏姓男子。'));
+  // 萬 scaling and Chinese numerals are equivalent numbers
+  assert.ok(validateRewrittenTitle('留鄉津貼每月17000元', '留鄉津貼月領1.7萬元', '每月發放。'));
+  assert.ok(validateRewrittenTitle('3大巨頭加入協議', '三大巨頭加入協議', '協議擴大。'));
+  // Invented numbers still rejected
+  assert.ok(!validateRewrittenTitle('留鄉津貼每月20000元', '留鄉津貼月領1.7萬元', '每月發放。'));
 });
