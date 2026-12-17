@@ -14,7 +14,7 @@ import {
 import { rebuildEventClusters, rebuildJournalistScores, mapWithConcurrency } from '../src/services/ingestionService.js';
 import { createApp } from '../src/server.js';
 import { CATEGORY_MAP } from '../src/config/categories.js';
-import { validateRewrittenTitle } from '../src/services/llmEnhancer.js';
+import { validateRewrittenTitle, isPlainTitle, getRewriteUsage } from '../src/services/llmEnhancer.js';
 
 test('RSS & Atom XML parser extracts valid entries and skips empty placeholders', () => {
   const sampleAtom = `
@@ -657,4 +657,14 @@ test('Byline and title-rewrite validation regressions (2026-12-17)', () => {
   assert.ok(validateRewrittenTitle('3大巨頭加入協議', '三大巨頭加入協議', '協議擴大。'));
   // Invented numbers still rejected
   assert.ok(!validateRewrittenTitle('留鄉津貼每月20000元', '留鄉津貼月領1.7萬元', '每月發放。'));
+});
+
+test('Plain titles skip LLM rewrite; usage counter is exposed', () => {
+  assert.equal(isPlainTitle('中央社：文化部預算案公視解凍2.8億元', '文化部預算審查。', []), true);
+  assert.equal(isPlainTitle('台股3萬8回來了！台積電狂飆', '台股上漲。', []), false);
+  assert.equal(isPlainTitle('朝鲜一周多来三次发射导弹 意欲何为？', '北韓試射飛彈。', []), false);
+  assert.equal(isPlainTitle('平實標題但有操弄標籤', '摘要。', ['聳動前綴']), false);
+  const usage = getRewriteUsage();
+  assert.equal(typeof usage.callsToday, 'number');
+  assert.equal(usage.dailyCap, 400);
 });
