@@ -331,7 +331,33 @@ export async function fetchOgMeta(targetUrl, timeoutMs = 6000) {
     }
     if (/logo|avatar|icon|placeholder|noimage|default[-_]?image/i.test(img)) img = '';
     const description = stripHtml(metaVal('property', 'og:description') || metaVal('name', 'description') || '').trim();
-    const author = stripHtml(metaVal('property', 'article:author') || metaVal('name', 'author') || '').trim();
+    let author = stripHtml(metaVal('property', 'article:author') || metaVal('name', 'author') || '').trim();
+    // Desk-level meta authors （三立新聞網、生活中心…) and profile URLs
+    // (UDN/ETtoday put a reporter or Facebook link in meta author) are not
+    // bylines; keep looking.
+    if (/^https?:\/\//.test(author) || /新聞網|新聞中心|電子報|編輯|中心|綜合|即時/.test(author)) author = '';
+    if (!author) {
+      // JSON-LD author (SETN/UDN/LTN embed the byline here)
+      const ldIdx = html.search(/"author"\s*:/);
+      if (ldIdx >= 0) {
+        const window_ = html.slice(ldIdx, ldIdx + 600);
+        const ld = window_.match(/"name"\s*:\s*"([^"]{2,20})"/) || window_.match(/"author"\s*:\s*"([^"]{2,20})"/);
+        if (ld && !/新聞網|新聞中心|電子報|編輯|中心|綜合/.test(ld[1])) author = stripHtml(ld[1]).trim();
+      }
+    }
+    if (!author) {
+      // Reporter profile link (SETN links the byline name)
+      const rep = html.match(/\/reporter\/[^"]*"[^>]*>\s*([\u4e00-\u9fa5]{2,4})\s*</);
+      if (rep) author = rep[1];
+    }
+    if (!author) {
+      // Byline text in the page body: 記者XXX／台北報導、記者XXX報導、文／XXX、採訪／XXX
+      const text = stripHtml(html);
+      const byline = text.match(/記者\s*([\u4e00-\u9fa5]{2,4})(?:[、,]\s*([\u4e00-\u9fa5]{2,4}))?\s*[／/]/)
+        || text.match(/記者\s*([\u4e00-\u9fa5]{2,4})\s*報導/)
+        || text.match(/(?:文|採訪)[／/]([\u4e00-\u9fa5]{2,4})/);
+      if (byline && !/^[會節團日]/.test(byline[1])) author = byline[1];
+    }
     let section = stripHtml(metaVal('property', 'article:section') || '').trim();
     if (!section) {
       const m = html.match(/"articleSection"\s*:\s*(?:\[\s*)?"([^"]{1,30})"/);
@@ -504,12 +530,33 @@ async function runFullIngestionInner(db, { maxPerFeed = 18 } = {}) {
       knownSections.set(r.url, r.source_section);
     }
   } catch { /* column may not exist on very old DBs */ }
+  const knownAuthors = new Map();
+  try {
+    for (const r of db.prepare("SELECT url, journalist_name FROM articles WHERE is_anonymous = 0 AND journalist_name != ''").all()) {
+      knownAuthors.set(r.url, r.journalist_name);
+    }
+  } catch { /* older DBs */ }
   const enrichTargets = [];
+  const MAX_AUTHOR_FETCHES = 150;
+  let authorFetches = 0;
   for (const f of slicedFeeds) {
     for (const item of f.items) {
       item.sourceSection = knownSections.get(item.link) || '';
+      if (!item.author && knownAuthors.has(item.link)) item.author = knownAuthors.get(item.link);
       const needsSection = !item.sourceSection && !(item.categories && item.categories.length);
-      if (((item.summary || '').length < 50 || needsSection) && !/news\.google\.com/.test(item.link)) enrichTargets.push(item);
+      const thinSummary = (item.summary || '').length < 50;
+      // Many outlets (SETN/UDN/TVBS…) carry the byline only on the article
+      // page, not in RSS. Fetch the page when no byline is detectable yet.
+      const needsAuthor = !item.author
+        && !/[〔\[（(]?記者[\u4e00-\u9fa5]{2,4}[／/\s]/.test(item.summary || '')
+        && !/[（(]中央社記者/.test(item.summary || '');
+      if (/news\.google\.com/.test(item.link)) continue;
+      if (thinSummary || needsSection) {
+        enrichTargets.push(item);
+      } else if (needsAuthor && authorFetches < MAX_AUTHOR_FETCHES) {
+        authorFetches++;
+        enrichTargets.push(item);
+      }
     }
   }
   {

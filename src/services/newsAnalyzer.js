@@ -113,7 +113,7 @@ const SOCIAL_REPOST_WORDS = [
 ];
 
 const ANONYMOUS_DESK_PATTERNS = [
-  /綜合|中心|小組|編輯|本報訊|即時新聞|網路|社群|特派員?$|編譯|整理|專題組|新聞部|記者群|外電/i,
+  /綜合|中心|小組|編輯|本報訊|即時新聞|網路|社群|電子報|特派員?$|編譯|整理|專題組|新聞部|記者群|外電/i,
   /書摘|投書|讀者|產研|研究院|研究所|雜誌|週刊|月刊|編輯部|主筆室|資料來源|採訪中心|編譯中心|即時中心|生活中心|社會中心|政治中心|財經中心|國際中心|運動中心|娛樂中心/i,
   /(報社|通訊社|電視台|新聞網|雜誌社|出版社|基金會|協會|學會)$/,
   /^(TechNews|PanSci|吹編輯|公視|中央社|自由時報|經濟日報|新頭殼|ETtoday|關鍵評論網|巴哈姆特|德國之聲|報導者)/i
@@ -407,7 +407,7 @@ export function extractJournalist(rawAuthor = '', title = '', summary = '', outl
   }
 
   // Pattern B: LTN / UDN / General 〔記者XXX／台北報導〕 or 記者XXX／...報導
-  const generalMatch = summary.match(/[〔\[（(]?記者([\u4e00-\u9fa5]{2,4})(?:[、,]([\u4e00-\u9fa5]{2,4}))?[／/\s]/);
+  const generalMatch = summary.match(/[〔\[（(]?記者\s*([\u4e00-\u9fa5]{2,4})(?:[、,]\s*([\u4e00-\u9fa5]{2,4}))?\s*[／/\s]/);
   if (generalMatch) candidates.push(generalMatch[1]);
 
   // Pattern C: The Reporter title prefix "蔡旻螢／走進風景之後"
@@ -428,6 +428,7 @@ export function extractJournalist(rawAuthor = '', title = '', summary = '', outl
   for (const name of candidates) {
     const clean = name.replace(/記者|特派員|編譯|報導|攝影|文／/g, '').trim();
     if (!clean || clean.length < 2 || clean.length > 5) continue;
+    if (/^[會節團日]/.test(clean)) continue; // 記者會／記者節／記者團 are not names
     if (ANONYMOUS_DESK_PATTERNS.some(re => re.test(clean))) continue;
     // Must look like a real CJK personal name (2-4 chars) or proper Latin name
     if (/^[\u4e00-\u9fa5]{2,4}$/.test(clean)) {
@@ -486,7 +487,7 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
   // and punctuation hooks so no displayed title keeps clickbait devices.
   calm = calm
     .replace(/\[(影|圖|影片|照片|圖輯)\]/g, '')
-    .replace(/^(獨／|獨家／|快訊／|快訊：|直擊／|特稿／|影／|圖／|影音／)/, '')
+    .replace(/^(獨／|獨家／|獨家》|快訊／|快訊：|快訊》|直擊／|直擊》|特稿／|影／|圖／|影音／)/, '')
     .replace(/^(快訊|獨家|突發|震撼|重磅|直擊|曝光|注意|驚|太扯|傻眼|洋蔥慎入|完蛋了)[！!／/：:\s]+/, '')
     .replace(/[！!]+/g, '：')
     .replace(/[？?](?=[^？?\s])/g, '：')
@@ -498,6 +499,11 @@ export function desensationalizeTitle(originalTitle = '', summary = '') {
     .replace(/破表/g, '創新高')
     .replace(/股匯雙殺/g, '股匯同步走弱')
     .replace(/大逃殺/g, '賣壓')
+    .replace(/狂飆/g, '大幅上漲')
+    .replace(/狂撈/g, '不法獲利')
+    .replace(/肥羊/g, '受害者')
+    .replace(/(日媒|韓媒|外媒|媒體)曝/g, '$1指出')
+    .replace(/([他她])曝/g, '$1表示')
     .replace(/專家曝/g, '專家指出')
     .replace(/密友曝/g, '友人表示')
     .replace(/不忍出面了?/g, '出面回應')

@@ -91,17 +91,49 @@ const REWRITE_BANNED = [
   '真相大白', '竟然', '沒想到', '炸鍋', '氣炸', '怒轟', '狂酸', '狠嗆', '痛批', '開砲',
   '下場', '這招', '這東西', '這件事', '背後原因', '原因曝光', '原因揭曉', '結局曝光',
   '神逆轉', '大洗牌', '打趴', '橫空出世', '網友', '全網', '外媒驚呆', '日網', '韓網',
-  '慘死', '慘了', '驚悚', '恐怖', '太扯', '洋蔥', '慎入', '小心', '注意了', '快看',
+  '慘死', '慘了', '驚悚', '太扯', '洋蔥', '慎入', '注意了', '快看',
   '一次看', '懶人包', '必知', '破表', '搶客', '逆轉', '幕後黑手', '臟器外露', '夾殺',
   '大逃殺', '專家曝', '密友曝', '不忍出面', '狂男', '狂女', '竟不算', '竟是', '雙殺',
   '不看後悔', '必看', '瘋傳', '熱議', '引爆', '轟動', '超狂', '狂推', '爆紅',
   '重大宣布', '重磅', '神級', '免費送', '大逆轉', '反常', '注意：', '淪凶宅', '關鍵曝光'
 ];
-const SIMPLIFIED_MARKERS = ['这', '个', '们', '国', '时', '过', '还', '进', '远', '运', '车', '马', '门', '问', '间', '开', '关', '闻', '阅', '乐', '书', '长', '万', '与', '为', '无', '发', '现', '后', '里', '点', '头', '边', '达', '选', '适', '递', '迟', '逊', '逻', '郁', '郑', '邓', '赵', '钱', '孙', '刘', '张', '黄', '吴', '杨', '韩', '叶', '吕', '萧', '冯', '蒋', '贾', '魏', '薛', '闫', '谭', '廖', '邹', '陆', '郝', '钟', '谭', '汤', '黎', '贺', '赖', '龚', '龙', '凤', '桥', '滨', '汇', '园', '场', '庙', '岭', '芦', '岛', '屿', '盐', '东', '门', '庆', '丰', '乐', '云', '丽', '宝', '华', '兴', '义', '兰', '罗', '苏', '陈'];
+const SIMPLIFIED_MARKERS = ['这', '个', '们', '国', '时', '过', '还', '进', '远', '运', '车', '马', '门', '问', '间', '开', '关', '闻', '阅', '乐', '书', '长', '万', '与', '为', '无', '发', '现', '点', '头', '边', '达', '选', '适', '递', '迟', '逊', '逻', '郑', '邓', '赵', '钱', '孙', '刘', '张', '黄', '吴', '杨', '韩', '叶', '吕', '萧', '冯', '蒋', '贾', '闫', '谭', '邹', '陆', '钟', '汤', '贺', '赖', '龚', '龙', '凤', '桥', '滨', '汇', '园', '场', '庙', '岭', '芦', '岛', '屿', '盐', '东', '门', '庆', '乐', '丽', '宝', '华', '兴', '义', '兰', '罗', '苏', '陈'];
 
 function extractNumbers(text = '') {
   const normalized = String(text).replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/,/g, '');
   return (normalized.match(/\d+(?:\.\d+)?/g) || []).map(n => String(parseFloat(n)));
+}
+
+const CN_DIGITS = { '零': 0, '一': 1, '二': 2, '兩': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
+function chineseNumbers(text = '') {
+  const out = new Set();
+  const t = String(text);
+  for (const m of t.matchAll(/[一二兩三四五六七八九十百千萬億]+/g)) {
+    const seq = m[0];
+    // simple forms: 三 / 十三 / 三十 / 三百 / 三千 / 三萬 / 十萬
+    let val = null;
+    const digitOf = ch => CN_DIGITS[ch];
+    if (/^[一二兩三四五六七八九]$/.test(seq)) val = digitOf(seq);
+    else if (/^十[一二兩三四五六七八九]?$/.test(seq)) val = 10 + (seq[1] ? digitOf(seq[1]) : 0);
+    else if (/^[一二兩三四五六七八九]十[一二兩三四五六七八九]?$/.test(seq)) val = digitOf(seq[0]) * 10 + (seq[2] ? digitOf(seq[2]) : 0);
+    else if (/^[一二兩三四五六七八九][百千萬億]$/.test(seq)) val = digitOf(seq[0]) * ({ '百': 100, '千': 1000, '萬': 10000, '億': 100000000 })[seq[1]];
+    else if (/^十[萬億]$/.test(seq)) val = seq[1] === '萬' ? 100000 : 1000000000;
+    if (val !== null) out.add(String(val));
+  }
+  return out;
+}
+
+function allowedNumbers(originalTitle = '', summary = '') {
+  const src = `${originalTitle} ${summary}`;
+  const allowed = new Set([...extractNumbers(originalTitle), ...extractNumbers(summary), ...chineseNumbers(src)]);
+  // 萬/億 scaling variants: 1.7萬 may be rewritten as 17000 and vice versa
+  for (const n of [...allowed]) {
+    const v = parseFloat(n);
+    if (!Number.isFinite(v)) continue;
+    if (/萬/.test(src)) { allowed.add(String(v * 10000)); allowed.add(String(v / 10000)); }
+    if (/億/.test(src)) { allowed.add(String(v * 100000000)); allowed.add(String(v / 100000000)); }
+  }
+  return allowed;
 }
 
 export function validateRewrittenTitle(rewritten = '', originalTitle = '', summary = '') {
@@ -115,7 +147,7 @@ export function validateRewrittenTitle(rewritten = '', originalTitle = '', summa
   for (const ch of SIMPLIFIED_MARKERS) {
     if (t.includes(ch)) return false;
   }
-  const allowed = new Set([...extractNumbers(originalTitle), ...extractNumbers(summary)]);
+  const allowed = allowedNumbers(originalTitle, summary);
   for (const n of extractNumbers(t)) {
     if (!allowed.has(n)) return false;
   }
@@ -185,38 +217,58 @@ export async function rewriteTitlesBatch(items = []) {
   const dayKey = new Date().toISOString().slice(0, 10);
   if (dayKey !== rewriteDayKey) { rewriteDayKey = dayKey; rewriteCallsToday = 0; }
 
+  // Titles still carrying clickbait markers go first so a rate-limit
+  // pause never starves the ones readers actually notice.
+  const CLICKBAIT_HINT = /[！!？?]|曝|狂|驚|傻眼|網友|真相|下場|竟|獨家|快訊|震撼|神級|懶人包|一次看/;
+  const ordered = [...items].sort((a, b) => (CLICKBAIT_HINT.test(b.title) ? 1 : 0) - (CLICKBAIT_HINT.test(a.title) ? 1 : 0));
+
   const BATCH = 20;
   const batches = [];
-  for (let i = 0; i < items.length; i += BATCH) batches.push(items.slice(i, i + BATCH));
+  for (let i = 0; i < ordered.length; i += BATCH) batches.push(ordered.slice(i, i + BATCH));
 
   let cursor = 0;
   let rateLimited = false;
+  let pauses = 0;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function runBatch(batch) {
+    const payload = batch.map(it => ({ id: it.id, title: it.title, summary: String(it.summary || '').slice(0, 220) }));
+    rewriteCallsToday++;
+    const raw = await callGeminiJson(REWRITE_PROMPT + JSON.stringify(payload));
+    const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
+    if (Array.isArray(parsed)) {
+      for (const row of parsed) {
+        const src = batch.find(b => b.id === row.id);
+        if (src && validateRewrittenTitle(row.calmTitle, src.title, src.summary)) {
+          results.set(src.id, String(row.calmTitle).trim());
+        }
+      }
+    }
+  }
   async function worker() {
     while (cursor < batches.length && !rateLimited) {
       if (rewriteCallsToday >= REWRITE_DAILY_CAP) return;
       const batch = batches[cursor++];
-      const payload = batch.map(it => ({ id: it.id, title: it.title, summary: String(it.summary || '').slice(0, 220) }));
       try {
-        rewriteCallsToday++;
-        const raw = await callGeminiJson(REWRITE_PROMPT + JSON.stringify(payload));
-        const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
-        if (Array.isArray(parsed)) {
-          for (const row of parsed) {
-            const src = batch.find(b => b.id === row.id);
-            if (src && validateRewrittenTitle(row.calmTitle, src.title, src.summary)) {
-              results.set(src.id, String(row.calmTitle).trim());
-            }
+        await runBatch(batch);
+      } catch (e) {
+        if (e.status === 429) {
+          // Free-tier minute quota: pause once or twice and keep going
+          // with this batch instead of abandoning the whole cycle.
+          if (pauses < 2) {
+            pauses++;
+            await sleep(20000);
+            try { await runBatch(batch); } catch (e2) { if (e2.status === 429) rateLimited = true; }
+          } else {
+            rateLimited = true;
           }
         }
-      } catch (e) {
-        if (e.status === 429) rateLimited = true;
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(3, batches.length) }, () => worker()));
 
   // Retry pass: smaller batches for items the first pass missed (parse gaps)
-  const missed = items.filter(it => !results.has(it.id));
+  const missed = ordered.filter(it => !results.has(it.id));
   if (missed.length > 0 && !rateLimited && rewriteCallsToday < REWRITE_DAILY_CAP) {
     const retryBatches = [];
     for (let i = 0; i < missed.length; i += 8) retryBatches.push(missed.slice(i, i + 8));
