@@ -187,8 +187,30 @@ const REWRITE_PROMPT = `你是台灣新聞編輯，負責把新聞標題改寫�
 待改寫標題（JSON）：`;
 
 let rewriteCallsToday = 0;
+let rewriteEstTokensToday = 0;
 let rewriteDayKey = '';
 const REWRITE_DAILY_CAP = 400;
+
+const CLICKBAIT_HINT = /[！!？?]|曝|狂|驚|傻眼|網友|真相|下場|竟|獨家|快訊|震撼|神級|懶人包|一次看|這招|背後原因|結局|必看|瘋傳|熱議/;
+
+/**
+ * A title is plain when the rule engine found no manipulation tags and the
+ * title would pass rewrite validation as its own rewrite. Plain titles
+ * skip the LLM entirely (rule-cleaned form is published as-is).
+ */
+export function isPlainTitle(title = '', summary = '', clickbaitTags = []) {
+  const t = String(title || '').trim();
+  if (!t) return false;
+  if (Array.isArray(clickbaitTags) && clickbaitTags.length > 0) return false;
+  if (CLICKBAIT_HINT.test(t)) return false;
+  return validateRewrittenTitle(t, t, summary);
+}
+
+export function getRewriteUsage() {
+  const dayKey = new Date().toISOString().slice(0, 10);
+  if (dayKey !== rewriteDayKey) return { callsToday: 0, estTokensToday: 0, dailyCap: REWRITE_DAILY_CAP, day: dayKey };
+  return { callsToday: rewriteCallsToday, estTokensToday: rewriteEstTokensToday, dailyCap: REWRITE_DAILY_CAP, day: rewriteDayKey };
+}
 
 async function callGeminiJson(prompt) {
   const status = getLlmStatus();
@@ -207,7 +229,9 @@ async function callGeminiJson(prompt) {
     throw err;
   }
   const data = await resp.json();
-  return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  rewriteEstTokensToday += prompt.length + text.length;
+  return text;
 }
 
 export async function rewriteTitlesBatch(items = []) {
@@ -215,11 +239,10 @@ export async function rewriteTitlesBatch(items = []) {
   const results = new Map();
   if (!status.enabled || status.provider !== 'gemini' || items.length === 0) return results;
   const dayKey = new Date().toISOString().slice(0, 10);
-  if (dayKey !== rewriteDayKey) { rewriteDayKey = dayKey; rewriteCallsToday = 0; }
+  if (dayKey !== rewriteDayKey) { rewriteDayKey = dayKey; rewriteCallsToday = 0; rewriteEstTokensToday = 0; }
 
   // Titles still carrying clickbait markers go first so a rate-limit
   // pause never starves the ones readers actually notice.
-  const CLICKBAIT_HINT = /[！!？?]|曝|狂|驚|傻眼|網友|真相|下場|竟|獨家|快訊|震撼|神級|懶人包|一次看/;
   const ordered = [...items].sort((a, b) => (CLICKBAIT_HINT.test(b.title) ? 1 : 0) - (CLICKBAIT_HINT.test(a.title) ? 1 : 0));
 
   const BATCH = 20;

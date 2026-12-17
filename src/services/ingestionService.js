@@ -3,7 +3,7 @@ import { NEWS_SOURCES } from '../config/sources.js';
 import { BEAT_WEIGHTS, CATEGORY_MAP } from '../config/categories.js';
 import { fetchFeed, stripHtml } from './rssParser.js';
 import { analyzeArticle } from './newsAnalyzer.js';
-import { rewriteTitlesBatch } from './llmEnhancer.js';
+import { rewriteTitlesBatch, isPlainTitle } from './llmEnhancer.js';
 
 // Worker-pool map that preserves input order while capping how many
 // async jobs run at once. Ingestion runs on a 512MB Render free instance,
@@ -617,6 +617,9 @@ async function runFullIngestionInner(db, { maxPerFeed = 18 } = {}) {
       const known = knownRewrites.get(analyzed.url);
       if (known) {
         analyzed.calmTitle = known;
+        analyzed.titleRewritten = 1;
+      } else if (isPlainTitle(analyzed.originalTitle, analyzed.summary, analyzed.clickbaitTags)) {
+        // Already plain: publish the rule-cleaned title without an LLM call.
         analyzed.titleRewritten = 1;
       } else {
         analyzed.titleRewritten = 0;
