@@ -668,3 +668,41 @@ test('Plain titles skip LLM rewrite; usage counter is exposed', () => {
   assert.equal(typeof usage.callsToday, 'number');
   assert.equal(usage.dailyCap, 400);
 });
+
+test('Gossip filter exempts major public-value stories (Jensen Huang case)', () => {
+  // CNA: congressional testimony + national security context -> passes
+  const cna = evaluateNoiseFilter(
+    '紐時：黃仁勳認與更多外籍人士有性關係 包括台灣女性',
+    '輝達執行長黃仁勳在國會閉門聽證會承認曾與外籍人士發生婚外情，議員檢視其證詞是否矛盾，並追問行為是否可能遭到勒索或受外國情報機構操控，牽涉晶片出口管制與安全許可。',
+    { id: 'cna' }
+  );
+  assert.equal(cna.isNoise, false);
+  // Gossip-framed headline, same major story -> passes (title will be plain-rewritten)
+  const ebc = evaluateNoiseFilter(
+    '神秘台灣女到底是誰？黃仁勳婚外情名單再增 至少偷吃5女',
+    '黃仁勳在眾議院情報委員會機密聽證承認與外籍女子發生性關係，國會持續關注證詞與國安風險，輝達晶片流向中國調查亦受檢視。',
+    { id: 'ebc' }
+  );
+  assert.equal(ebc.isNoise, false);
+  // Public official under investigation -> passes
+  const official = evaluateNoiseFilter(
+    '立委外遇風波擴大 檢方分案調查',
+    '檢方接獲檢舉分案調查，立法院紀律委員會將開會討論。',
+    { id: 'ltn' }
+  );
+  assert.equal(official.isNoise, false);
+  // Pure entertainment gossip -> still filtered
+  const gossip = evaluateNoiseFilter(
+    '女星離婚撕破臉 小三曝光怒控前夫偷吃',
+    '兩人婚變傳聞延燒，狗仔直擊男方與小三約會，女星發文怒控。',
+    { id: 'setn' }
+  );
+  assert.equal(gossip.isNoise, true);
+  // CEO affair with no institutional consequence -> still filtered
+  const ceoGossip = evaluateNoiseFilter(
+    '知名執行長偷吃嫩模 婚外情曝光',
+    '狗仔拍到兩人深夜約會，婚姻狀況引發熱議。',
+    { id: 'ettoday' }
+  );
+  assert.equal(ceoGossip.isNoise, true);
+});
