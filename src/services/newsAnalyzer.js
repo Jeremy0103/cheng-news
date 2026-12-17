@@ -38,7 +38,8 @@ const NOISE_RULES = [
       '女友生日', '約會中', '熱戀中', '同框約會', '深夜約會', '被拍到約會',
       '暫停工作', '急道歉', '道歉文', '退團', '畢業公演', '握手會', '應援活動', '網瘋猜', '老公出手', '回贈', '命理師示警', '命理師', '曬合照', '伴手禮', '光顧'
     ],
-    threshold: 1
+    threshold: 1,
+    requiresNoPublicValue: true
   },
   {
     category: '抖音／短影音快文化與網紅互撕',
@@ -87,6 +88,45 @@ const PRIMARY_INVESTIGATION_SIGNALS = [
   '研究團隊', '期刊', '教授指出', '學者分析', '數據顯示', '調查報告', '公聽會',
   '記者會', '專訪', '現場採訪', '受訪表示', '受訪指出', '田野調查', '年度報告'
 ];
+
+/**
+ * 強公共價值訊號：當八卦關鍵字出現在具制度性後果的報導中（國會聽證、
+ * 國安與反情報、司法調查、公職與公司治理、市場衝擊），事件本身已是
+ * 公共事務，不得僅因婚外情／外遇等字眼攔截。例如輝達執行長黃仁勳
+ * 在美國國會作證承認婚外情，牽涉晶片出口管制與安全許可，屬世界級
+ * 重大新聞。判定分兩層：
+ *  A. 制度性後果訊號出現即豁免；
+ *  B. 重大公眾人物（具名領袖或公職／企業領袖角色）加上後果訊號才豁免，
+ *     避免一般名人緋聞被角色詞誤放。
+ */
+const PUBLIC_CONSEQUENCE_SIGNALS = [
+  '國會', '聽證會', '聽證', '證詞', '偽證', '國安', '國家安全', '情報委員會',
+  '反情報', '間諜', '共諜', '出口管制', '晶片管制', '安全許可', '勒索',
+  '檢調', '檢方', '起訴', '法院判決', '判決確定', '彈劾', '罷免案',
+  '公司治理', '董事會', '股東會', '市值蒸發', '股價重挫', '股價大跌',
+  '辭去', '請辭', '辭職', '下台負責', '金管會', '證交所', '調查局',
+  '監察院', '廉政', '貪污', '賄賂', '利益衝突', '濫用職權', '性騷擾調查',
+  '職場性騷擾', '權勢性交', 'MeToo', 'metoo'
+];
+
+const MAJOR_PUBLIC_FIGURES = [
+  '黃仁勳', '蘇姿丰', '馬斯克', '川普', '習近平', '賴清德', '蔡英文',
+  '庫克', '祖克柏', '貝佐斯', '比爾蓋茲', '巴菲特', '魏哲家', '張忠謀',
+  '劉揚偉', '郭台銘', '林百里', '王雪紅', '施振榮', '蔡明介', '黃崇仁',
+  '拜登', '賀錦麗', '普丁', '澤倫斯基', '高市早苗', '石破茂', '馬克宏',
+  '蕭美琴', '卓榮泰', '韓國瑜', '柯文哲', '朱立倫', '蔣萬安', '盧秀燕'
+];
+
+const PUBLIC_ROLE_RE = /(總統|副總統|首相|總理|部長|立委|立法委員|議員|市長|縣長|執行長|董事長|創辦人|檢察總長|大法官|央行總裁|金管會主委)/;
+
+function hasStrongPublicValue(combined = '') {
+  const hasConsequence = PUBLIC_CONSEQUENCE_SIGNALS.some(s => combined.includes(s));
+  if (hasConsequence) return true;
+  const hasFigure = MAJOR_PUBLIC_FIGURES.some(n => combined.includes(n)) || PUBLIC_ROLE_RE.test(combined);
+  if (!hasFigure) return false;
+  // Figure + any institutional/market consequence context
+  return /(國會|聽證|國安|情報|調查|法院|檢方|辭職|請辭|股價|市值|董事會|政策|法案|選舉|管制|許可|晶片|輝達|Nvidia|NVIDIA|公司|企業|政府|委員會)/.test(combined);
+}
 
 const POLICY_SUBSTANCE_SIGNALS = [
   '條例', '修法', '法案', '預算', '政策', '公聽會', '委員會', '三讀', '補助',
@@ -157,6 +197,7 @@ export function evaluateNoiseFilter(title = '', summary = '', source = {}) {
   }
   const hasPrimary = PRIMARY_INVESTIGATION_SIGNALS.some(s => combined.includes(s));
   const hasPolicy = POLICY_SUBSTANCE_SIGNALS.some(s => combined.includes(s));
+  const hasPublicValue = hasStrongPublicValue(combined);
 
   // Protect flagship investigative/public feature outlets unless blatant entertainment/horoscope
   const isProtectedPublic = ['twreporter', 'pts-all', 'pansci'].includes(source.id);
@@ -167,6 +208,7 @@ export function evaluateNoiseFilter(title = '', summary = '', source = {}) {
       if (isProtectedPublic && rule.category.includes('社群')) continue;
       if (rule.requiresNoPrimarySignal && hasPrimary) continue;
       if (rule.requiresNoPolicySignal && hasPolicy) continue;
+      if (rule.requiresNoPublicValue && hasPublicValue) continue;
       return {
         isNoise: true,
         reasonCategory: rule.category,
