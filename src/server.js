@@ -9,7 +9,7 @@ import { CATEGORIES, CATEGORY_MAP } from './config/categories.js';
 import { NEWS_SOURCES } from './config/sources.js';
 import { runFullIngestion, fetchUrlMetadata } from './services/ingestionService.js';
 import { analyzeArticle, desensationalizeTitle } from './services/newsAnalyzer.js';
-import { getLlmStatus, enhanceAnalysisWithLlm } from './services/llmEnhancer.js';
+import { getLlmStatus, enhanceAnalysisWithLlm, getRewriteUsage } from './services/llmEnhancer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -226,7 +226,18 @@ export function createApp(customDb = null) {
       isIngesting,
       memory: { rssMB: mb(mem.rss), heapUsedMB: mb(mem.heapUsed), heapTotalMB: mb(mem.heapTotal) },
       uptimeSec: Math.round(process.uptime()),
-      llm: getLlmStatus()
+      llm: {
+        ...getLlmStatus(),
+        usage: {
+          rewrite: getRewriteUsage(),
+          analyzeCallsToday: (() => {
+            try {
+              const row = db.prepare('SELECT call_count FROM llm_daily_usage WHERE day = ?').get(new Date().toISOString().slice(0, 10));
+              return row ? row.call_count : 0;
+            } catch { return 0; }
+          })()
+        }
+      }
     });
   });
 
