@@ -706,3 +706,17 @@ test('Gossip filter exempts major public-value stories (Jensen Huang case)', () 
   );
   assert.equal(ceoGossip.isNoise, true);
 });
+
+test('Classification boundary fixes 2026-12-18', () => {
+  const c = (t, s = '') => classifyCategory(t, s, [], 'env', 'setn', '');
+  assert.equal(c('劉思慕分享成名歷程，曾歷經裁員與負債後轉型演員', '演員專訪'), 'culture');
+  assert.equal(c('台積電宣布裁員計畫 影響千名員工', '公司宣布裁員'), 'finance');
+  assert.equal(c('韓亞航空結束獨立營運，韓佳人發文回顧擔任代言人時期', '韓亞航空結束營運'), 'world');
+  assert.equal(c('長榮航空增班東京航線', '航空增班'), 'finance');
+  assert.equal(c('賓士猛撞台74匝道分隔島！台中25歲男脾臟破裂 車頭撞爛送醫搶救', '撞分隔島送醫'), 'society');
+  assert.equal(c('116年度勞保紓困貸款開放申請', '勞保紓困貸款'), 'finance');
+  assert.equal(c('民眾分享將可樂果與橘子搭配食用之飲食方式', '搭配食用'), 'consumer');
+  assert.equal(c('台中海線發放物調券', '發放物調券'), 'consumer');
+  assert.equal(c('淡北道路施工、關渡匝道分時封閉', '道路施工匝道封閉'), 'env');
+  assert.equal(c('武陵櫻花季明年2/13登場', '櫻花季交管'), 'consumer');
+});
